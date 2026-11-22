@@ -6,26 +6,6 @@ follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
-### Changed
-
-- `Regex.Cache.deinit`, `Set.Cache.deinit`, `Set.Patterns.deinit` and `Automaton.Cache.deinit` take no allocator: each
-  keeps the one that made it (`Regex.cache`, `Set.cache`, `Set.patterns`, `Automaton.cache`).
-- Pins aegis f52eabe, still 0.2.4, and on it ladar ee89780 and xenoglyph ab4d381: the one aegis the family builds on. Development on preflight's ci-standard f991816 and shakedown 327bc61. The release tier's test jobs, the hardened and ThreadSanitizer runs among them, take 40 minutes: the ThreadSanitizer build and its suite passed the default 20.
-- Development on preflight's ci-standard 9c18016 and shakedown b99b768.
-- The release tier's "Teddy on AVX2" job (`zig build teddy-avx2 -Dteddy-avx2=true`, Linux, under preflight's runner): the Teddy test alone, ReleaseFast, its line naming the kernel this CPU runs in the job's log; it fails by name unless the AVX2 kernel ran (`CpuHasNoAvx2`, `Avx2KernelNotBuilt`), so it never passes on SSSE3.
-- In the ECMAScript dialect, `findAll` (and so `replace`) iterates as a global `exec` does: an empty match right after
-  a match is reported, so a caller may see one more empty match than before; after an empty match the search moves on
-  one character. The Rust dialect keeps regex's rule.
-- `Set.Patterns.Iterator` holds the set's pattern count, `len`, beside the bit iterator, and makes each pattern
-  through `Pattern.from`; a bit past the count stops the program in every build.
-- The package no longer ships docs/design.md; it stays in the repository.
-- Pins aegis dc3ed602, still 0.2.4: the parsers read the nesting and repetition limits through `Ranged.widen`.
-
-### Fixed
-
-- A search whose span starts past 0, in a pattern with a lookbehind whose lane dies before that start (its body anchored at the haystack's start, as `(?<!^)` or `(?<!^a)`), read the byte before its start as the haystack's start on the lazy DFA, so `\b` and `\B` there and at every position after it could be decided wrong: `(?<!^)\b` found nothing in "aa" from 1, where the match is the empty one at 2. The lanes stepped to the start now take the context of the byte before it, as a search from 0 does. Found by the hardened fuzz run (release run 44120371024), its case shrunk into a test with the class around it, nested lanes included.
-- The work translation and compilation are charged no longer depends on the allocator they run in: a list's growth is charged what it adds whether the allocator grows it in place or the list moves, where a move was charged what it added and its whole new length besides. Whether an arena has room in place depends on what it holds and on the machine's page size, so a pattern's charge differed by machine (a class naming one property many times was charged more on aarch64 Linux than its test allows).
-
 ### Added
 
 - `Regex.Cache.strategy_fell_back`: whether the last search's strategy (reverse suffix, reverse inner or reverse
@@ -116,3 +96,25 @@ follow [Semantic Versioning](https://semver.org/).
   detects them.
 - Every property (parsers, translation, compilation, every engine against its oracle, any bytes as a pattern) runs
   under Zig's fuzzer with `bay test --fuzz`, and in the release tier's `hardened-fuzz`.
+
+### Changed
+
+- spectra's own development holds it to the family's policy: `"policy": "family"` in ci/preflight.json, beside the hardened profile ci/workflow.json declares; the hardened and hardened-tsan legs pass. `zig build check-consumer` builds ci/consumer.zig as a project that depends on spectra alone would, and runs among the gate's extra checks; .gitattributes keeps every file LF.
+- `Regex.Cache.deinit`, `Set.Cache.deinit`, `Set.Patterns.deinit` and `Automaton.Cache.deinit` take no allocator: each
+  keeps the one that made it (`Regex.cache`, `Set.cache`, `Set.patterns`, `Automaton.cache`).
+- Pins aegis f52eabe, still 0.2.4, and on it ladar ee89780 and xenoglyph ab4d381: the one aegis the family builds on. Development on preflight's ci-standard f991816 and shakedown 327bc61. The release tier's test jobs, the hardened and ThreadSanitizer runs among them, take 40 minutes: the ThreadSanitizer build and its suite passed the default 20.
+- Development on preflight's ci-standard 9c18016 and shakedown b99b768.
+- The release tier's "Teddy on AVX2" job (`zig build teddy-avx2 -Dteddy-avx2=true`, Linux, under preflight's runner): the Teddy test alone, ReleaseFast, its line naming the kernel this CPU runs in the job's log; it fails by name unless the AVX2 kernel ran (`CpuHasNoAvx2`, `Avx2KernelNotBuilt`), so it never passes on SSSE3.
+- In the ECMAScript dialect, `findAll` (and so `replace`) iterates as a global `exec` does: an empty match right after
+  a match is reported, so a caller may see one more empty match than before; after an empty match the search moves on
+  one character. The Rust dialect keeps regex's rule.
+- `Set.Patterns.Iterator` holds the set's pattern count, `len`, beside the bit iterator, and makes each pattern
+  through `Pattern.from`; a bit past the count stops the program in every build.
+- The package no longer ships docs/design.md; it stays in the repository.
+- Pins aegis dc3ed602, still 0.2.4: the parsers read the nesting and repetition limits through `Ranged.widen`.
+
+### Fixed
+
+- A search whose span starts past 0, in a pattern with a lookbehind whose lane dies before that start (its body anchored at the haystack's start, as `(?<!^)` or `(?<!^a)`), read the byte before its start as the haystack's start on the lazy DFA, so `\b` and `\B` there and at every position after it could be decided wrong: `(?<!^)\b` found nothing in "aa" from 1, where the match is the empty one at 2. The lanes stepped to the start now take the context of the byte before it, as a search from 0 does. Found by the hardened fuzz run (release run 44120371024), its case shrunk into a test with the class around it, nested lanes included.
+- The work translation and compilation are charged no longer depends on the allocator they run in: a list's growth is charged what it adds whether the allocator grows it in place or the list moves, where a move was charged what it added and its whole new length besides. Whether an arena has room in place depends on what it holds and on the machine's page size, so a pattern's charge differed by machine (a class naming one property many times was charged more on aarch64 Linux than its test allows).
+

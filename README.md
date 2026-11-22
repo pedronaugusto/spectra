@@ -115,7 +115,7 @@ std.debug.assert(d.span.end == 5);
 
 ## Stability
 
-spectra is unreleased; 0.1.0 is its first release. From then, a 0.x minor version may change the API and says how in
+spectra is 0.x and tracks Zig 0.17.x; 0.1.0 is its first release. A 0.x minor version may change the API and says how in
 the CHANGELOG; a patch never does. What a pattern matches is fixed by its dialect's reference, Rust's `regex` 1.13
 for the Rust dialect and ECMA-262 2025 (checked against V8) for ECMAScript: a difference from it is a bug, fixed in a
 patch, whatever code relied on it. `Limits`' defaults may grow in a minor version; which engine answers a search, and
