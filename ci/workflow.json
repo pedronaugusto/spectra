@@ -12,9 +12,11 @@
     "x86_64-freebsd",
     "x86_64-netbsd"
   ],
-  "compile_once": true,
   "hardened": true,
-  "test_job_timeout": 40,
+  "shards": {
+    "riscv64": 3,
+    "tsan": 2
+  },
   "jobs": [
     {
       "name": "Teddy on AVX2",
@@ -27,8 +29,7 @@
       ],
       "tiers": [
         "release"
-      ],
-      "timeout": 30
+      ]
     }
   ]
 }

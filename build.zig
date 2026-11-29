@@ -95,7 +95,6 @@ pub fn dev(b: *std.Build, tools: type) void {
     // and the suite with safety on.
     tools.preflight.addCi(b, p, .{
         .tests = test_step,
-        .portable_tests = true,
         .hardened = .{ .fuzz_step = "test", .tsan_step = "test" },
         // The benchmark rows (spectra.md §8): CI compiles them; timings are the running machine's.
         .bench = .{
