@@ -123,8 +123,11 @@ the `Cache`'s layout, are not part of the API.
 
 ## Platforms
 
-Every target Zig supports, with the same answers. The prefilters' Teddy kernels use SSSE3 or AVX2 on x86-64 where the
-CPU has them and NEON on AArch64; elsewhere, and on CPUs without them, portable code finds the same matches.
+CI runs the suite on x86_64 and aarch64 Linux, musl, macOS, Windows (x64 with the GNU and MSVC ABIs, and arm64),
+riscv64 Linux under QEMU and FreeBSD on its own kernel under KVM, and the Teddy kernels on an AVX2 runner; it compiles
+for NetBSD too. The prefilters' Teddy kernels use SSSE3 or AVX2 on x86-64 where the CPU has them and NEON on AArch64;
+elsewhere, and on CPUs without them, portable code finds the same matches, so other targets Zig supports build from
+the same source, untested by CI.
 
 ## Built with
 

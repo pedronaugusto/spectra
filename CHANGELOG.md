@@ -102,8 +102,7 @@ follow [Semantic Versioning](https://semver.org/).
 - spectra's own development holds it to the family's policy: `"policy": "family"` in ci/preflight.json, beside the hardened profile ci/workflow.json declares; the hardened and hardened-tsan legs pass. `zig build check-consumer` builds ci/consumer.zig as a project that depends on spectra alone would, and runs among the gate's extra checks; .gitattributes keeps every file LF.
 - `Regex.Cache.deinit`, `Set.Cache.deinit`, `Set.Patterns.deinit` and `Automaton.Cache.deinit` take no allocator: each
   keeps the one that made it (`Regex.cache`, `Set.cache`, `Set.patterns`, `Automaton.cache`).
-- Pins aegis f52eabe, still 0.2.4, and on it ladar ee89780 and xenoglyph ab4d381: the one aegis the family builds on. Development on preflight's ci-standard f991816 and shakedown 327bc61. The release tier's test jobs, the hardened and ThreadSanitizer runs among them, take 40 minutes: the ThreadSanitizer build and its suite passed the default 20.
-- Development on preflight's ci-standard 9c18016 and shakedown b99b768.
+- Pins aegis 0.5.0, xenoglyph 0.6.2 and ladar 0.1.1; development on shakedown fc6717c and preflight e793930, and the workflow generated for that preflight's ci, release and nightly tiers, each job within its tier's minutes: riscv64 under QEMU in three shards and ThreadSanitizer in two, in the nightly.
 - The release tier's "Teddy on AVX2" job (`zig build teddy-avx2 -Dteddy-avx2=true`, Linux, under preflight's runner): the Teddy test alone, ReleaseFast, its line naming the kernel this CPU runs in the job's log; it fails by name unless the AVX2 kernel ran (`CpuHasNoAvx2`, `Avx2KernelNotBuilt`), so it never passes on SSSE3.
 - In the ECMAScript dialect, `findAll` (and so `replace`) iterates as a global `exec` does: an empty match right after
   a match is reported, so a caller may see one more empty match than before; after an empty match the search moves on
@@ -111,7 +110,7 @@ follow [Semantic Versioning](https://semver.org/).
 - `Set.Patterns.Iterator` holds the set's pattern count, `len`, beside the bit iterator, and makes each pattern
   through `Pattern.from`; a bit past the count stops the program in every build.
 - The package no longer ships docs/design.md; it stays in the repository.
-- Pins aegis dc3ed602, still 0.2.4: the parsers read the nesting and repetition limits through `Ranged.widen`.
+- The parsers read the nesting and repetition limits through aegis's `Ranged.widen`.
 
 ### Fixed
 
