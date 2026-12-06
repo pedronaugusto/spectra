@@ -400,7 +400,7 @@ fn runSetWith(a: std.mem.Allocator, file: []const u8, name: []const u8, t: Value
     const matches = field(t, "matches").?.array;
     switch (kind) {
         .matches => {
-            var want = try std.DynamicBitSetUnmanaged.initEmpty(a, patterns.len);
+            var want = try std.bit_set.Dynamic.initEmpty(a, patterns.len);
             for (matches) |m| want.set(idOf(m));
             var got = try set.patterns(testing.allocator);
             defer got.deinit();

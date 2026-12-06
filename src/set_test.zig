@@ -125,7 +125,7 @@ fn sameOnEveryPath(a: std.mem.Allocator, patterns: []const @import("aegis").inpu
     // are the PikeVM's alone (`store` 0, run first).
     var long: std.ArrayList(u8) = .empty;
     for (0..40) |_| try long.appendSlice(a, haystack);
-    var long_want: ?std.DynamicBitSetUnmanaged = null;
+    var long_want: ?std.bit_set.Dynamic = null;
     defer if (long_want) |*w| w.deinit(gpa);
     for ([_]usize{ 0, 1200 }) |store| {
         var set = Set.compile(gpa, patterns, .{ .syntax = syntax, .limits = .{ .lazy_dfa = .fromRaw(store) } }) catch |err| switch (err) {

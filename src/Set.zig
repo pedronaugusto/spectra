@@ -156,7 +156,7 @@ pub const Cache = struct {
     all: ?lazy.Cache,
     leftmost: ?lazy.Cache,
     /// A bit per pattern, for a search that asks which matched without a caller's set.
-    scratch: std.DynamicBitSetUnmanaged,
+    scratch: std.bit_set.Dynamic,
     /// The set it was made for.
     set: u64,
     /// How the last search was answered, for the tests that count each path.
@@ -196,7 +196,7 @@ pub fn cache(set: *const Set, gpa: Allocator) Allocator.Error!Cache {
 pub const Patterns = struct {
     /// Private: the allocator `patterns` took, which `deinit` frees with.
     gpa: Allocator,
-    bits: std.DynamicBitSetUnmanaged,
+    bits: std.bit_set.Dynamic,
     set: u64,
 
     pub fn deinit(p: *Patterns) void {
@@ -230,7 +230,7 @@ pub const Patterns = struct {
     }
 
     pub const Iterator = struct {
-        inner: std.DynamicBitSetUnmanaged.Iterator(.{}),
+        inner: std.bit_set.Dynamic.Iterator(.{}),
         /// The set's pattern count: every bit the iterator finds lies below it.
         len: usize,
 
@@ -268,7 +268,7 @@ pub fn matches(set: *const Set, c: *Cache, input: Input, out: *Patterns) SearchE
 
 /// The all kind on the lazy DFA, or the PikeVM where it has none, quits or gives up: how many
 /// patterns `out` holds after (callers clear it first).
-fn searchAll(set: *const Set, c: *Cache, input: Input, out: *std.DynamicBitSetUnmanaged) usize {
+fn searchAll(set: *const Set, c: *Cache, input: Input, out: *std.bit_set.Dynamic) usize {
     if (set.all) |*d| {
         if (lazy.searchAll(&set.nfa, d, &c.all.?, input, out)) |found| {
             c.last = .lazy_dfa;

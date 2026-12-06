@@ -30,7 +30,7 @@ pub fn step(nfa: *const Nfa, s: Nfa.State, byte: u8) ?Nfa.StateId {
 fn at(gpa: std.mem.Allocator, nfa: *const Nfa, haystack: []const u8, span: Span, start: usize, slots: []?usize) !?usize {
     const width = span.end - start + 1;
     const lanes: usize = if (nfa.loop_checks) 2 else 1;
-    var visited = try std.DynamicBitSetUnmanaged.initEmpty(gpa, nfa.states.len * lanes * width);
+    var visited = try std.bit_set.Dynamic.initEmpty(gpa, nfa.states.len * lanes * width);
     defer visited.deinit(gpa);
     var jobs: std.ArrayList(Job) = .empty;
     defer jobs.deinit(gpa);

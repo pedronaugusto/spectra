@@ -95,7 +95,7 @@ const Builder = struct {
     ids: []u32 = &.{},
     /// The automaton state of each DFA state, in the order they are built.
     sources: std.ArrayList(Nfa.StateId) = .empty,
-    seen: std.DynamicBitSetUnmanaged = .{},
+    seen: std.bit_set.Dynamic = .{},
     stack: std.ArrayList(Explore) = .empty,
 
     fn deinit(b: *Builder) void {

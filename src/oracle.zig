@@ -26,8 +26,11 @@
 //! hold one bit per position each, in a store sized once (`Cache.init`): a haystack whose rows
 //! would pass it is refused before a byte is read (`error.HaystackTooLong`), never built in
 //! pieces. A streamed lookaround costs one bit, at the position being read.
+const builtin = @import("builtin");
 const std = @import("std");
 const aegis = @import("aegis");
+/// Whether this module builds with runtime safety (Debug, ReleaseSafe), where the search's bounds are checked.
+const safety = builtin.optimize.runtimeSafety();
 const Allocator = std.mem.Allocator;
 const Hir = @import("Hir.zig");
 const Nfa = @import("Nfa.zig");
@@ -162,7 +165,7 @@ pub fn plan(gpa: Allocator, hir: *const Hir, options: PlanOptions, diagnostic: ?
         gpa.free(rows);
     }
     // Rows are kept by number; the nodes come in any order, each number once.
-    var seen = try std.DynamicBitSetUnmanaged.initEmpty(gpa, hir.lookarounds);
+    var seen = try std.bit_set.Dynamic.initEmpty(gpa, hir.lookarounds);
     defer seen.deinit(gpa);
     for (hir.nodes) |node| switch (node) {
         .lookaround => |la| {
@@ -212,7 +215,7 @@ pub const Cache = struct {
     /// Each streamed lookaround's truth at the position being read.
     /// Each streamed lookaround's truth at the last two positions closed, by parity: a scan reads
     /// the position it is closing; the PikeVM, stepping, reads the next one too.
-    ring: [2]std.DynamicBitSetUnmanaged,
+    ring: [2]std.bit_set.Dynamic,
     /// The main expression's stream runner (`advance`): the next position it closes.
     runner_next: usize = 0,
     /// The lanes of the scan being run, deepest first, the target last.
@@ -242,9 +245,9 @@ pub const Cache = struct {
             l.* = .{ .seeds = seeds, .closed = try .init(gpa, states) };
             made += 1;
         }
-        var even = try std.DynamicBitSetUnmanaged.initEmpty(gpa, p.rows.len);
+        var even = try std.bit_set.Dynamic.initEmpty(gpa, p.rows.len);
         errdefer even.deinit(gpa);
-        var odd = try std.DynamicBitSetUnmanaged.initEmpty(gpa, p.rows.len);
+        var odd = try std.bit_set.Dynamic.initEmpty(gpa, p.rows.len);
         errdefer odd.deinit(gpa);
         const order = try gpa.alloc(u32, p.rows.len + 1);
         errdefer gpa.free(order);
@@ -513,7 +516,7 @@ fn scanLanes(p: *const Plan, c: *Cache, target: Target, scan: Scan, haystack: []
             stepLane(c, laneNfa(p, target, l), lane, b);
         }
     }
-    if (std.debug.runtime_safety) {
+    if (safety) {
         aegis.assert.invariant(c.visited - visited_before <= 2 * states * (n + 1), "a scan enters each lane's states at most once per position and step");
     }
     return false;

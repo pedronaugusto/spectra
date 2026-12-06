@@ -10,8 +10,11 @@
 //! (Barrière and Pit-Claudel's two copies of the automaton, PLDI 2024 §4.1), twice the states.
 //!
 //! A search allocates nothing: what it needs is the `Cache`, sized to the automaton once.
+const builtin = @import("builtin");
 const std = @import("std");
 const aegis = @import("aegis");
+/// Whether this module builds with runtime safety (Debug, ReleaseSafe), where the search's bounds are checked.
+const safety = builtin.optimize.runtimeSafety();
 const Allocator = std.mem.Allocator;
 const Nfa = @import("Nfa.zig");
 const look = @import("nfa/look.zig");
@@ -242,7 +245,7 @@ fn searchOnce(nfa: *const Nfa, cache: *Cache, input: Input, slots: []?usize) ?us
         std.mem.swap(*Active, &curr, &next);
         next.set.len = 0;
     }
-    if (std.debug.runtime_safety) {
+    if (safety) {
         const positions = input.span.end - input.span.start + 1;
         aegis.assert.invariant(cache.visited - visited_before <= 2 * nfa.states.len * lanes(nfa) * positions, "a search enters each thread at most once per position and step");
     }
@@ -297,7 +300,7 @@ pub fn searchBackward(nfa: *const Nfa, cache: *Cache, input: Input, slots: []?us
         std.mem.swap(*Active, &curr, &next);
         next.set.len = 0;
     }
-    if (std.debug.runtime_safety) {
+    if (safety) {
         const positions = input.span.end - input.span.start + 1;
         aegis.assert.invariant(cache.visited <= 2 * nfa.states.len * lanes(nfa) * positions, "a search enters each thread at most once per position and step");
     }
@@ -343,7 +346,7 @@ fn nexts(nfa: *const Nfa, cache: *Cache, curr: *Active, next: *Active, input: In
 /// goes to the span's end, or until every pattern has matched. Each thread is entered at most
 /// once per position, as in `search`. In UTF-8, where a match may be empty, one that ends
 /// inside a code point's encoding is not counted, as `search` passes it over.
-pub fn searchAll(nfa: *const Nfa, cache: *Cache, input: Input, out: *std.DynamicBitSetUnmanaged) usize {
+pub fn searchAll(nfa: *const Nfa, cache: *Cache, input: Input, out: *std.bit_set.Dynamic) usize {
     aegis.assert.invariant(cache.states == nfa.states.len, "a cache searches the automaton it was made for");
     aegis.assert.invariant(out.bit_length == nfa.patterns, "a pattern set holds a bit per pattern");
     aegis.assert.invariant(input.span.start <= input.span.end and input.span.end <= input.haystack.len, "a span lies in its haystack");
@@ -392,7 +395,7 @@ pub fn searchAll(nfa: *const Nfa, cache: *Cache, input: Input, out: *std.Dynamic
         std.mem.swap(*Active, &curr, &next);
         next.set.len = 0;
     }
-    if (std.debug.runtime_safety) {
+    if (safety) {
         const positions = input.span.end - input.span.start + 1;
         aegis.assert.invariant(cache.visited <= 2 * nfa.states.len * lanes(nfa) * positions, "a search enters each thread at most once per position and step");
     }

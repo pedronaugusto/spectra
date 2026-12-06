@@ -91,16 +91,16 @@ pub const Teddy = struct {
 
     fn find(t: *const Teddy, haystack: []const u8, start: usize) ?usize {
         return switch (t.kernel) {
-            .x86_avx2 => if (comptime builtin.cpu.arch == .x86_64 and ladar.available(.x86_avx2)) @import("kernels_x86_avx2").find(&t.table, haystack, start) else unreachable,
-            .x86_ssse3 => if (comptime builtin.cpu.arch == .x86_64 and ladar.available(.x86_ssse3)) @import("kernels_x86_ssse3").find(&t.table, haystack, start) else unreachable,
-            .arm_neon => if (comptime builtin.cpu.arch == .aarch64) @import("kernels_arm_neon").find(&t.table, haystack, start) else unreachable,
+            .x86_avx2 => if (comptime builtin.target.cpu.arch == .x86_64 and ladar.available(.x86_avx2)) @import("kernels_x86_avx2").find(&t.table, haystack, start) else unreachable,
+            .x86_ssse3 => if (comptime builtin.target.cpu.arch == .x86_64 and ladar.available(.x86_ssse3)) @import("kernels_x86_ssse3").find(&t.table, haystack, start) else unreachable,
+            .arm_neon => if (comptime builtin.target.cpu.arch == .aarch64) @import("kernels_arm_neon").find(&t.table, haystack, start) else unreachable,
         };
     }
 };
 
 /// The Teddy kernel this CPU runs, or null where it has none.
 pub fn teddyKernel() ?Kernel {
-    switch (builtin.cpu.arch) {
+    switch (builtin.target.cpu.arch) {
         .x86_64 => {
             if (comptime ladar.available(.x86_avx2)) if (ladar.has(.x86_avx2)) return .x86_avx2;
             if (comptime ladar.available(.x86_ssse3)) if (ladar.has(.x86_ssse3)) return .x86_ssse3;

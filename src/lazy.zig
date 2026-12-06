@@ -613,7 +613,7 @@ fn searchOnce(nfa: *const Nfa, d: *const Dfa, c: *Cache, input: Input, pre: ?*co
 /// span's end, or until every pattern has matched, or the dead state. In UTF-8, where a match may
 /// be empty, one ending inside a code point's encoding is not counted, as the PikeVM does.
 /// Bits set before a quit or a give-up are matches; the caller's fallback finds the rest.
-pub fn searchAll(nfa: *const Nfa, d: *const Dfa, c: *Cache, input: Input, out: *std.DynamicBitSetUnmanaged) Error!usize {
+pub fn searchAll(nfa: *const Nfa, d: *const Dfa, c: *Cache, input: Input, out: *std.bit_set.Dynamic) Error!usize {
     aegis.assert.invariant(d.direction == .forward and d.kind == .all, "an all search reads a forward lazy DFA of the all kind");
     aegis.assert.invariant(c.threads == d.threads and c.rows.len == @as(usize, d.states) * d.stride, "a cache searches the automaton it was made for");
     aegis.assert.invariant(input.span.start <= input.span.end and input.span.end <= input.haystack.len, "a span lies in its haystack");
