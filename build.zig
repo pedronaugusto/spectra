@@ -106,7 +106,7 @@ pub fn dev(b: *std.Build, tools: type) void {
     });
     // A project that depends on spectra by path, with aegis, xenoglyph and ladar to fetch: the
     // build a consumer gets.
-    tools.preflight.addConsumerCheck(b, p, .{ .package = "spectra", .program = p.path("ci/consumer.zig"), .packages = &.{ p.dependency("aegis", .{ .target = target, .optimize = optimize }), p.dependency("xenoglyph", .{ .target = target, .optimize = optimize }), p.dependency("ladar", .{ .target = target, .optimize = optimize }) } });
+    tools.preflight.addConsumerCheck(b, p, .{ .package = "spectra", .program = p.path("ci/consumer.zig") });
 }
 
 /// The tests' module. `require_avx2` is the "Teddy on AVX2" job's: its Teddy test fails unless
