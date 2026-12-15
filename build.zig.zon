@@ -10,12 +10,12 @@
             .hash = "aegis-0.5.0-rsxourRYDgBBm4yeSU1kWElAmUuEXC6qoeZPs_FVLRUs",
         },
         .xenoglyph = .{
-            .url = "git+https://github.com/pedronaugusto/xenoglyph#362403430b768efe5bc89ada5f76b2fa54c2ff9b",
-            .hash = "xenoglyph-0.6.2-YKXZlVQGVABc1BIFjVo9Nmz2KqVGCvvnT3dnxlSZ9Pz1",
+            .url = "git+https://github.com/pedronaugusto/xenoglyph?ref=v0.6.2#d0b47641552f0af54612cdd09bf14e9e85da17fe",
+            .hash = "xenoglyph-0.6.2-YKXZlVYGVACQTYyvTA7CrKG4FjdnoF6-TVafb1ENuf7F",
         },
         .ladar = .{
-            .url = "git+https://github.com/pedronaugusto/ladar#ce5419056355f705418efaae668d30754f306689",
-            .hash = "ladar-0.1.1-fezdEueWAADEObNLueJ95467BcE9K5AplbY8MDvCoTfD",
+            .url = "git+https://github.com/pedronaugusto/ladar?ref=v0.1.1#b66700b1fa6811d9e855ffcfa6c51361b2a35389",
+            .hash = "ladar-0.1.1-fezdEsqWAAC2btuC8MLFcHp-fn0Xn8Vd7j77hBdng311",
         },
     },
     .dev_dependencies = .{
