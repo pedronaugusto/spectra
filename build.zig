@@ -85,7 +85,7 @@ pub fn dev(b: *std.Build, tools: type) void {
     // passes on SSSE3. It joins the tests before addCi, so preflight's runner runs it.
     const teddy_step = b.step("teddy-avx2", "Run the Teddy test on this CPU's AVX2 kernel, ReleaseFast (-Dteddy-avx2=true); fails where the CPU has no AVX2");
     if (teddy_avx2) {
-        const teddy = b.addTest(.{ .name = "teddy-avx2", .filters = &.{"Teddy runs on the widest kernel"}, .root_module = testModule(b, p, target, .ReleaseFast, true) });
+        const teddy = b.addTest(.{ .name = "teddy-avx2", .filters = &.{"Teddy runs on the widest kernel"}, .root_module = testModule(b, p, target, .fast, true) });
         const teddy_run = b.addRunArtifact(teddy);
         test_step.dependOn(&teddy_run.step);
         teddy_step.dependOn(&teddy_run.step);
