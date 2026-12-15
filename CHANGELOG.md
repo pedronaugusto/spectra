@@ -99,6 +99,7 @@ follow [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- Requires Zig 0.17.1 (`minimum_zig_version`), the family's Zig.
 - spectra's own development holds it to the family's policy: `"policy": "family"` in ci/preflight.json, beside the hardened profile ci/workflow.json declares; the hardened and hardened-tsan legs pass. `zig build check-consumer` builds ci/consumer.zig as a project that depends on spectra alone would, and runs among the gate's extra checks; .gitattributes keeps every file LF.
 - `Regex.Cache.deinit`, `Set.Cache.deinit`, `Set.Patterns.deinit` and `Automaton.Cache.deinit` take no allocator: each
   keeps the one that made it (`Regex.cache`, `Set.cache`, `Set.patterns`, `Automaton.cache`).
