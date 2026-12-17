@@ -1,4 +1,6 @@
 {
+  "links_in_one_job": ["windows"],
+  "release_legs": "one",
   "compile_step": "check",
   "targets": [
     "x86_64-linux-gnu",
@@ -14,7 +16,7 @@
   ],
   "hardened": true,
   "shards": {
-    "riscv64": 2,
+    "riscv64": 1,
     "tsan": 2
   },
   "jobs": [
