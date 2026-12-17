@@ -6,6 +6,7 @@ const Regex = @import("Regex.zig");
 const Set = @import("Set.zig");
 const Syntax = @import("Syntax.zig");
 const grammar = @import("testing/grammar.zig");
+const Reused = @import("testing/Reused.zig");
 const testing = std.testing;
 const fuzzing = @import("builtin").fuzz;
 const gpa = testing.allocator;
@@ -120,7 +121,7 @@ fn countPath(path: Set.Cache.Path) void {
 
 /// The same set with the lazy DFAs in a store of the fewest states, which clears and gives up,
 /// and with none, the PikeVM alone: every answer the same.
-fn sameOnEveryPath(a: std.mem.Allocator, patterns: []const @import("aegis").input.Untrusted([]const u8), syntax: Syntax, haystack: []const u8, want: *const Set.Patterns, want_whole: *const Set.Patterns, want_first: ?Set.Match, first_index: ?u32) !void {
+fn sameOnEveryPath(a: std.mem.Allocator, ra: std.mem.Allocator, patterns: []const @import("aegis").input.Untrusted([]const u8), syntax: Syntax, haystack: []const u8, want: *const Set.Patterns, want_whole: *const Set.Patterns, want_first: ?Set.Match, first_index: ?u32) !void {
     // A longer haystack, the case's repeated, so the small store clears and gives up: its answers
     // are the PikeVM's alone (`store` 0, run first).
     var long: std.ArrayList(u8) = .empty;
@@ -128,14 +129,14 @@ fn sameOnEveryPath(a: std.mem.Allocator, patterns: []const @import("aegis").inpu
     var long_want: ?std.bit_set.Dynamic = null;
     defer if (long_want) |*w| w.deinit(gpa);
     for ([_]usize{ 0, 1200 }) |store| {
-        var set = Set.compile(gpa, patterns, .{ .syntax = syntax, .limits = .{ .lazy_dfa = .fromRaw(store) } }) catch |err| switch (err) {
+        var set = Set.compile(ra, patterns, .{ .syntax = syntax, .limits = .{ .lazy_dfa = .fromRaw(store) } }) catch |err| switch (err) {
             error.TooLarge => continue,
             else => return err,
         };
         defer set.deinit();
-        var cache = try set.cache(gpa);
+        var cache = try set.cache(ra);
         defer cache.deinit();
-        var out = try set.patterns(gpa);
+        var out = try set.patterns(ra);
         defer out.deinit();
         _ = try set.matches(&cache, .of(haystack), &out);
         countPath(cache.last);
@@ -159,8 +160,10 @@ fn sameOnEveryPath(a: std.mem.Allocator, patterns: []const @import("aegis").inpu
     }
 }
 
-fn anySet(_: void, case: *shakedown.Case) !void {
+fn anySet(compiled: *Reused, case: *shakedown.Case) !void {
     const s = case.source;
+    // Each case's sets and regexes in the pages the last case's left (`Reused`).
+    const ra = compiled.next();
     var state: std.heap.ArenaAllocator = .init(case.gpa);
     defer state.deinit();
     const a = state.allocator();
@@ -178,16 +181,16 @@ fn anySet(_: void, case: *shakedown.Case) !void {
     for (0..shakedown.gen.intRange(s, usize, 0, 8)) |_| try hay.append(a, "ab "[shakedown.gen.intRange(s, usize, 0, 2)]);
     const haystack = hay.items;
 
-    var set = Set.compile(case.gpa, patterns, .{ .syntax = syntax }) catch |err| switch (err) {
+    var set = Set.compile(ra, patterns, .{ .syntax = syntax }) catch |err| switch (err) {
         error.TooLarge => return,
         else => return err,
     };
     defer set.deinit();
-    var cache = try set.cache(case.gpa);
+    var cache = try set.cache(ra);
     defer cache.deinit();
-    var out = try set.patterns(case.gpa);
+    var out = try set.patterns(ra);
     defer out.deinit();
-    var whole_out = try set.patterns(case.gpa);
+    var whole_out = try set.patterns(ra);
     defer whole_out.deinit();
     const whole: Set.Input = .{ .haystack = haystack, .span = .{ .start = 0, .end = haystack.len }, .whole = true };
     const any = try set.matches(&cache, .of(haystack), &out);
@@ -197,7 +200,7 @@ fn anySet(_: void, case: *shakedown.Case) !void {
     try testing.expectEqual(any, try set.isMatch(&cache, .of(haystack)));
     const set_first = try set.first(&cache, .of(haystack));
     countPath(cache.last);
-    try sameOnEveryPath(a, patterns, syntax, haystack, &out, &whole_out, set_first, if (set_first) |m| set.pattern(m).raw() else null);
+    try sameOnEveryPath(a, ra, patterns, syntax, haystack, &out, &whole_out, set_first, if (set_first) |m| set.pattern(m).raw() else null);
     reached.sets += 1;
     if (syntax.dialect == .ecmascript) reached.ecma += 1;
     if (any) reached.matched += 1;
@@ -206,9 +209,9 @@ fn anySet(_: void, case: *shakedown.Case) !void {
     var top = try a.alloc(u32, n);
     var group: u32 = 1;
     for (texts, 0..) |text, i| {
-        var re = try Regex.compile(case.gpa, .init(text), .{ .syntax = syntax });
+        var re = try Regex.compile(ra, .init(text), .{ .syntax = syntax });
         defer re.deinit();
-        var rc = try re.cache(case.gpa);
+        var rc = try re.cache(ra);
         defer rc.deinit();
         const pattern: Set.Pattern = @fromBackingInt(@as(u32, @intCast(i)));
         try testing.expectEqual(try re.isMatch(&rc, haystack), out.contains(pattern));
@@ -228,9 +231,9 @@ fn anySet(_: void, case: *shakedown.Case) !void {
         try alt.appendSlice(a, text);
         try alt.append(a, ')');
     }
-    var re = try Regex.compile(case.gpa, .init(alt.items), .{ .syntax = syntax });
+    var re = try Regex.compile(ra, .init(alt.items), .{ .syntax = syntax });
     defer re.deinit();
-    var rc = try re.cache(case.gpa);
+    var rc = try re.cache(ra);
     defer rc.deinit();
     const groups = try a.alloc(?Regex.Span, re.captureCount());
     const found = try set.first(&cache, .of(haystack));
@@ -248,7 +251,11 @@ fn anySet(_: void, case: *shakedown.Case) !void {
 
 test "fuzz: a set's matches are each pattern's own, and its first is the alternation's leftmost-first match" {
     reached = .{};
-    try shakedown.check(gpa, {}, anySet, .{ .cases = 3000, .seed = 0x5e7 });
+    // On the page allocator: what a case leaves for the next outlives each input the fuzzer
+    // checks alone.
+    var compiled: Reused = .init(std.heap.page_allocator);
+    defer compiled.deinit();
+    try shakedown.check(gpa, &compiled, anySet, .{ .cases = 3000, .seed = 0x5e7 });
     if (fuzzing) return;
     errdefer std.debug.print("{any}\n", .{reached});
     try testing.expect(reached.sets > 2500 and reached.matched > 1000 and reached.firsts > 1000 and reached.wholes > 300 and reached.ecma > 1000);

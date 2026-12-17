@@ -7,6 +7,7 @@ const strand = @import("strand");
 const v8_replace = @import("v8_replace");
 const Regex = @import("Regex.zig");
 const Syntax = @import("Syntax.zig");
+const Reused = @import("testing/Reused.zig");
 const testing = std.testing;
 
 const Replace = struct {
@@ -53,24 +54,25 @@ const Held = struct {
     groups: []?Regex.Span,
 
     fn deinit(h: *Held) void {
-        testing.allocator.free(h.groups);
         h.cache.deinit();
         h.re.deinit();
     }
 };
 
 /// The pattern compiled once for each run of cases that share it.
-fn hold(held: *?Held, pattern: []const u8, flags: []const u8) !*Held {
+fn hold(held: *?Held, compiled: *Reused, pattern: []const u8, flags: []const u8) !*Held {
     if (held.*) |*h| {
         if (std.mem.eql(u8, h.pattern, pattern) and std.mem.eql(u8, h.flags, flags)) return h;
         h.deinit();
         held.* = null;
     }
-    var re = try Regex.compile(testing.allocator, .init(pattern), .{ .syntax = syntaxOf(flags) });
+    // Each pattern in the pages the last one's left (`Reused`).
+    const ra = compiled.next();
+    var re = try Regex.compile(ra, .init(pattern), .{ .syntax = syntaxOf(flags) });
     errdefer re.deinit();
-    var cache = try re.cache(testing.allocator);
+    var cache = try re.cache(ra);
     errdefer cache.deinit();
-    held.* = .{ .pattern = pattern, .flags = flags, .re = re, .cache = cache, .groups = try testing.allocator.alloc(?Regex.Span, re.captureCount()) };
+    held.* = .{ .pattern = pattern, .flags = flags, .re = re, .cache = cache, .groups = try ra.alloc(?Regex.Span, re.captureCount()) };
     return &held.*.?;
 }
 
@@ -80,12 +82,14 @@ test "V8's verdicts on replace and split, through the ECMAScript dialect" {
     const a = state.allocator();
     const file = try strand.json.parseLeaky(File, a, v8_replace.bytes, .{});
     try testing.expectEqualStrings("v26.10.0", file.node);
+    var compiled: Reused = .init(testing.allocator);
+    defer compiled.deinit();
     var held: ?Held = null;
     defer if (held) |*h| h.deinit();
     var out: std.Io.Writer.Allocating = .init(testing.allocator);
     defer out.deinit();
     for (file.replaces) |case| {
-        const h = try hold(&held, case.pattern, case.flags);
+        const h = try hold(&held, &compiled, case.pattern, case.flags);
         out.clearRetainingCapacity();
         const with: Regex.Replacement = if (case.literal) .{ .literal = case.template } else .{ .template = case.template };
         _ = try h.re.replace(&h.cache, &out.writer, case.haystack, with, h.groups, if (case.global) null else 1);
@@ -95,7 +99,7 @@ test "V8's verdicts on replace and split, through the ECMAScript dialect" {
         }
     }
     for (file.splits) |case| {
-        const h = try hold(&held, case.pattern, case.flags);
+        const h = try hold(&held, &compiled, case.pattern, case.flags);
         var it = h.re.split(&h.cache, case.haystack, h.groups, case.limit);
         var k: usize = 0;
         while (try it.next()) |piece| : (k += 1) {

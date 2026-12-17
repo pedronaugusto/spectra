@@ -11,6 +11,7 @@ const std = @import("std");
 const Regex = @import("Regex.zig");
 const Syntax = @import("Syntax.zig");
 const backtrack = @import("testing/backtrack.zig");
+const Reused = @import("testing/Reused.zig");
 const testing = std.testing;
 const gpa = testing.allocator;
 
@@ -263,8 +264,10 @@ const Tally = struct {
     matched: usize = 0,
 };
 
-fn check(pattern: []const u8, syntax: Syntax, text: []const u8, tally: *Tally) !void {
-    var re = Regex.compile(gpa, .init(pattern), .{ .syntax = syntax }) catch |err| switch (err) {
+fn check(compiled: *Reused, pattern: []const u8, syntax: Syntax, text: []const u8, tally: *Tally) !void {
+    // Each pattern in the pages the last one's left (`Reused`).
+    const ra = compiled.next();
+    var re = Regex.compile(ra, .init(pattern), .{ .syntax = syntax }) catch |err| switch (err) {
         error.Invalid => {
             tally.invalid += 1;
             return;
@@ -276,12 +279,12 @@ fn check(pattern: []const u8, syntax: Syntax, text: []const u8, tally: *Tally) !
         else => return err,
     };
     defer re.deinit();
-    var alone = try Regex.compile(gpa, .init(pattern), .{ .syntax = syntax, .prefilter = false, .limits = .{ .lazy_dfa = .fromRaw(0), .backtrack = .fromRaw(0), .onepass = .fromRaw(0) } });
+    var alone = try Regex.compile(ra, .init(pattern), .{ .syntax = syntax, .prefilter = false, .limits = .{ .lazy_dfa = .fromRaw(0), .backtrack = .fromRaw(0), .onepass = .fromRaw(0) } });
     defer alone.deinit();
     tally.compiled += 1;
-    var c = try re.cache(gpa);
+    var c = try re.cache(ra);
     defer c.deinit();
-    var ac = try alone.cache(gpa);
+    var ac = try alone.cache(ra);
     defer ac.deinit();
     const slots = try gpa.alloc(?usize, re.nfa.slots());
     defer gpa.free(slots);
@@ -313,13 +316,15 @@ fn check(pattern: []const u8, syntax: Syntax, text: []const u8, tally: *Tally) !
 }
 
 test "RE2's search tests, through the Rust dialect, against the test backtracker" {
+    var compiled: Reused = .init(gpa);
+    defer compiled.deinit();
     var tally: Tally = .{};
     const syntaxes = [_]Syntax{ .{}, .{ .case_insensitive = true }, .{ .unicode = false, .utf8 = false } };
     for (cases) |case| {
         tally.patterns += 1;
         for (syntaxes) |syntax| {
             errdefer std.debug.print("/{s}/ {any} on {any}\n", .{ case[0], syntax, case[1] });
-            try check(case[0], syntax, case[1], &tally);
+            try check(&compiled, case[0], syntax, case[1], &tally);
         }
     }
     errdefer std.debug.print("{any}\n", .{tally});

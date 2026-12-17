@@ -14,6 +14,7 @@ const std = @import("std");
 const strand = @import("strand");
 const regex_suite = @import("regex_suite");
 const nfa_dump = @import("testing/nfa_dump.zig");
+const Reused = @import("testing/Reused.zig");
 const Regex = @import("Regex.zig");
 const Set = @import("Set.zig");
 const Syntax = @import("Syntax.zig");
@@ -194,11 +195,11 @@ fn expected(a: std.mem.Allocator, matches: []const Value) !Expected {
     return .{ .matches = list.items, .groups_given = groups_given };
 }
 
-fn runOne(a: std.mem.Allocator, file: []const u8, t: Value, tally: *Tally) !void {
+fn runOne(compiled: *Reused, a: std.mem.Allocator, file: []const u8, t: Value, tally: *Tally) !void {
     const name = text(t, "name").?;
     const pattern: []const u8 = switch (field(t, "regex").?) {
         .string => |s| s,
-        .array => |list| if (list.len == 1) list[0].string else return runSet(a, file, name, t, list, tally),
+        .array => |list| if (list.len == 1) list[0].string else return runSet(compiled, a, file, name, t, list, tally),
         else => unreachable,
     };
     if (text(t, "search-kind")) |kind| if (!std.mem.eql(u8, kind, "leftmost")) {
@@ -215,14 +216,14 @@ fn runOne(a: std.mem.Allocator, file: []const u8, t: Value, tally: *Tally) !void
     };
     tally.run += 1;
     for ([_]Engines{ .default, .pikevm }) |engines| {
-        if (!try runWith(a, file, name, t, pattern, engines, tally)) return;
+        if (!try runWith(compiled, a, file, name, t, pattern, engines, tally)) return;
     }
     tally.passed += 1;
 }
 
 /// Runs a test on one engine path: whether it agreed, the failure counted where not. A pattern
 /// the test expects refused is counted passed and not run again.
-fn runWith(a: std.mem.Allocator, file: []const u8, name: []const u8, t: Value, pattern: []const u8, engines: Engines, tally: *Tally) !bool {
+fn runWith(compiled: *Reused, a: std.mem.Allocator, file: []const u8, name: []const u8, t: Value, pattern: []const u8, engines: Engines, tally: *Tally) !bool {
     var haystack = text(t, "haystack").?;
     if (flag(t, "unescape", false)) haystack = try unescape(a, haystack);
     const syntax: Syntax = .{
@@ -237,7 +238,9 @@ fn runWith(a: std.mem.Allocator, file: []const u8, name: []const u8, t: Value, p
         limits.backtrack = .fromRaw(0);
         limits.onepass = .fromRaw(0);
     }
-    var re = Regex.compile(testing.allocator, .init(pattern), .{ .syntax = syntax, .limits = limits, .diagnostic = &d, .prefilter = engines != .pikevm }) catch |err| {
+    // Each pattern in the pages the last one's left (`Reused`).
+    const ra = compiled.next();
+    var re = Regex.compile(ra, .init(pattern), .{ .syntax = syntax, .limits = limits, .diagnostic = &d, .prefilter = engines != .pikevm }) catch |err| {
         if (flag(t, "compiles", true)) {
             std.debug.print("{s}/{s}: /{s}/ refused: {t} {t}\n", .{ file, name, pattern, err, d.reason });
             tally.failed += 1;
@@ -260,7 +263,7 @@ fn runWith(a: std.mem.Allocator, file: []const u8, name: []const u8, t: Value, p
         tally.failed += 1;
         return false;
     }
-    var cache = try re.cache(testing.allocator);
+    var cache = try re.cache(ra);
     defer cache.deinit();
     const want = try expected(a, field(t, "matches").?.array);
     var input: Regex.Input = .of(haystack);
@@ -340,7 +343,7 @@ fn wholeOf(m: Value) ?Span {
     };
 }
 
-fn runSet(a: std.mem.Allocator, file: []const u8, name: []const u8, t: Value, list: []const Value, tally: *Tally) !void {
+fn runSet(compiled: *Reused, a: std.mem.Allocator, file: []const u8, name: []const u8, t: Value, list: []const Value, tally: *Tally) !void {
     const search = text(t, "search-kind") orelse "leftmost";
     const match = text(t, "match-kind") orelse "leftmost-first";
     const kind: SetKind = if (std.mem.eql(u8, search, "overlapping") and std.mem.eql(u8, match, "all"))
@@ -359,7 +362,7 @@ fn runSet(a: std.mem.Allocator, file: []const u8, name: []const u8, t: Value, li
     for (list, patterns) |v, *p| p.* = .init(v.string);
     tally.run += 1;
     for ([_]Engines{ .default, .pikevm }) |engines| {
-        if (!try runSetWith(a, file, name, t, patterns, kind, engines, tally)) return;
+        if (!try runSetWith(compiled, a, file, name, t, patterns, kind, engines, tally)) return;
     }
     switch (kind) {
         .matches => tally.sets_matches += 1,
@@ -368,7 +371,7 @@ fn runSet(a: std.mem.Allocator, file: []const u8, name: []const u8, t: Value, li
     tally.passed += 1;
 }
 
-fn runSetWith(a: std.mem.Allocator, file: []const u8, name: []const u8, t: Value, patterns: []const @import("aegis").input.Untrusted([]const u8), kind: SetKind, engines: Engines, tally: *Tally) !bool {
+fn runSetWith(compiled: *Reused, a: std.mem.Allocator, file: []const u8, name: []const u8, t: Value, patterns: []const @import("aegis").input.Untrusted([]const u8), kind: SetKind, engines: Engines, tally: *Tally) !bool {
     var haystack = text(t, "haystack").?;
     if (flag(t, "unescape", false)) haystack = try unescape(a, haystack);
     const syntax: Syntax = .{
@@ -379,7 +382,9 @@ fn runSetWith(a: std.mem.Allocator, file: []const u8, name: []const u8, t: Value
     var limits: @import("Limits.zig") = .{ .repetition = .literal(100_000) };
     if (engines == .pikevm) limits.lazy_dfa = .fromRaw(0);
     var d: Regex.Diagnostic = .{};
-    var set = Set.compile(testing.allocator, patterns, .{ .syntax = syntax, .limits = limits, .diagnostic = &d }) catch |err| {
+    // Each set in the pages the last one's left (`Reused`).
+    const ra = compiled.next();
+    var set = Set.compile(ra, patterns, .{ .syntax = syntax, .limits = limits, .diagnostic = &d }) catch |err| {
         if (flag(t, "compiles", true)) {
             std.debug.print("{s}/{s}: set refused: {t} {t} at {any}\n", .{ file, name, err, d.reason, d.pattern });
             tally.failed += 1;
@@ -392,7 +397,7 @@ fn runSetWith(a: std.mem.Allocator, file: []const u8, name: []const u8, t: Value
         tally.failed += 1;
         return false;
     }
-    var cache = try set.cache(testing.allocator);
+    var cache = try set.cache(ra);
     defer cache.deinit();
     var input: Set.Input = .of(haystack);
     if (field(t, "bounds")) |b| input.span = spanOf(b).?;
@@ -454,6 +459,8 @@ fn spansEql(a: []const ?Span, b: []const ?Span) bool {
 }
 
 test "regex's own test suite, through the Rust dialect" {
+    var compiled: Reused = .init(testing.allocator);
+    defer compiled.deinit();
     var tally: Tally = .{};
     for (regex_suite.files) |file| {
         var state: std.heap.ArenaAllocator = .init(testing.allocator);
@@ -461,7 +468,7 @@ test "regex's own test suite, through the Rust dialect" {
         const a = state.allocator();
         const doc = try strand.toml.parseLeaky(Value, a, file.bytes, .{});
         const tests = (doc.get("test") orelse continue).array;
-        for (tests) |t| try runOne(a, file.name, t, &tally);
+        for (tests) |t| try runOne(&compiled, a, file.name, t, &tally);
     }
     errdefer std.debug.print("{any}\n", .{tally});
     try testing.expectEqual(@as(usize, 0), tally.failed);

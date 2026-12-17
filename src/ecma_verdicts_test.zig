@@ -13,6 +13,7 @@ const translate = @import("hir/translate.zig");
 const Hir = @import("Hir.zig");
 const ecma = @import("testing/ecma.zig");
 const grammar = @import("testing/grammar.zig");
+const Reused = @import("testing/Reused.zig");
 const testing = std.testing;
 
 const Case = struct {
@@ -26,6 +27,9 @@ const File = struct {
     node: []const u8,
     cases: []const Case,
 };
+
+/// What one pattern's trees and one case's groups and oracle states may hold at once.
+const verdicts_memory = 4 * 1024 * 1024;
 
 fn syntaxOf(flags: []const u8) Syntax {
     var s: Syntax = .{ .dialect = .ecmascript, .unicode = false };
@@ -112,8 +116,20 @@ fn spansEql(groups: anytype, want: []const ?[2]usize) bool {
 test "V8's verdicts, through the ECMAScript dialect" {
     var state: std.heap.ArenaAllocator = .init(testing.allocator);
     defer state.deinit();
-    const a = state.allocator();
-    const file = try strand.json.parseLeaky(File, a, v8_verdicts.bytes, .{});
+    const file = try strand.json.parseLeaky(File, state.allocator(), v8_verdicts.bytes, .{});
+    // A pattern's regexes, caches, syntax tree and HIR live while its cases run, and a case's
+    // groups and the oracle's states while it runs, each in pages the next reuses. Each cache
+    // takes its engines' budgets when made, so 4,920 patterns compiled twice, cached and freed
+    // through the testing allocator moved 28 GB through it, and the corpus held to the
+    // end grew past a ThreadSanitizer runner's memory. The trees and a case's allocations draw on
+    // `counted`, whose peak is held to what one pattern and one case need.
+    var compiled: Reused = .init(testing.allocator);
+    defer compiled.deinit();
+    var counted: shakedown.alloc.Counting = .init(testing.allocator);
+    var pattern_state: std.heap.ArenaAllocator = .init(counted.allocator());
+    defer pattern_state.deinit();
+    var case_state: std.heap.ArenaAllocator = .init(counted.allocator());
+    defer case_state.deinit();
     var tally: Tally = .{};
     // Cases of one pattern and flags come together: each is compiled once.
     var held: ?struct { case: Case, re: Regex, cache: Regex.Cache, alone: Regex, alone_cache: Regex.Cache, hir: Hir } = null;
@@ -125,16 +141,20 @@ test "V8's verdicts, through the ECMAScript dialect" {
     };
     for (file.cases) |case| {
         tally.cases += 1;
+        _ = case_state.reset(.retain_capacity);
+        const a = case_state.allocator();
         if (held) |*h| if (!std.mem.eql(u8, h.case.pattern, case.pattern) or !std.mem.eql(u8, h.case.flags, case.flags)) {
             h.cache.deinit();
             h.re.deinit();
             h.alone_cache.deinit();
             h.alone.deinit();
             held = null;
+            _ = pattern_state.reset(.retain_capacity);
         };
         if (held == null) {
+            const ra = compiled.next();
             var d: Regex.Diagnostic = .{};
-            var re = Regex.compile(testing.allocator, .init(case.pattern), .{ .syntax = syntaxOf(case.flags), .diagnostic = &d }) catch |err| {
+            var re = Regex.compile(ra, .init(case.pattern), .{ .syntax = syntaxOf(case.flags), .diagnostic = &d }) catch |err| {
                 if (err == error.Unsupported and d.reason == .unsupported_code_unit_split) {
                     tally.refused_code_unit_split += 1;
                     continue;
@@ -148,15 +168,16 @@ test "V8's verdicts, through the ECMAScript dialect" {
                 if (!re.engines().lazy_dfa) tally.no_lazy_dfa += 1;
                 if (!re.engines().reverse_dfa) tally.no_reverse_dfa += 1;
             } else tally.lookaround_patterns += 1;
-            var alone = try Regex.compile(testing.allocator, .init(case.pattern), .{ .syntax = syntaxOf(case.flags), .limits = .{ .lazy_dfa = .fromRaw(0), .backtrack = .fromRaw(0), .onepass = .fromRaw(0) }, .prefilter = false });
+            var alone = try Regex.compile(ra, .init(case.pattern), .{ .syntax = syntaxOf(case.flags), .limits = .{ .lazy_dfa = .fromRaw(0), .backtrack = .fromRaw(0), .onepass = .fromRaw(0) }, .prefilter = false });
             errdefer alone.deinit();
             try testing.expect(!alone.engines().lazy_dfa and !alone.engines().backtrack and !alone.engines().onepass and !alone.engines().prefilter);
-            const ast = try a.create(@import("syntax/Ast.zig"));
-            ast.* = try parse.parse(a, .init(case.pattern), syntaxOf(case.flags), .{}, null);
-            const hir = try translate.translate(a, ast, syntaxOf(case.flags), .{}, null);
-            var c = try re.cache(testing.allocator);
+            const p = pattern_state.allocator();
+            const ast = try p.create(@import("syntax/Ast.zig"));
+            ast.* = try parse.parse(p, .init(case.pattern), syntaxOf(case.flags), .{}, null);
+            const hir = try translate.translate(p, ast, syntaxOf(case.flags), .{}, null);
+            var c = try re.cache(ra);
             errdefer c.deinit();
-            held = .{ .case = case, .re = re, .cache = c, .alone = alone, .alone_cache = try alone.cache(testing.allocator), .hir = hir };
+            held = .{ .case = case, .re = re, .cache = c, .alone = alone, .alone_cache = try alone.cache(ra), .hir = hir };
         }
         const re = &held.?.re;
         const cache = &held.?.cache;
@@ -229,6 +250,10 @@ test "V8's verdicts, through the ECMAScript dialect" {
     }
     errdefer std.debug.print("{any}\n", .{tally});
     try testing.expectEqualStrings("v26.10.0", file.node);
+    if (counted.peak_bytes > verdicts_memory) {
+        std.debug.print("one pattern and one case held {d} bytes at once, past {d}\n", .{ counted.peak_bytes, verdicts_memory });
+        return error.TestUnexpectedResult;
+    }
     // Counted, so a change in either direction shows. The engine says what ECMA-262's matcher
     // says on every case, and differs from V8 only where V8 reads code units. The cases with
     // lookaround (curated, zod's among them, and random) agree like the rest.
