@@ -121,10 +121,23 @@ pub fn search(gpa: std.mem.Allocator, nfa: *const Nfa, haystack: []const u8, spa
     var end = try once(gpa, nfa, haystack, span, anchored, slots) orelse return null;
     if (!(nfa.utf8 and nfa.empty_ok)) return end;
     var again = span;
-    while (!(end == haystack.len or (end < haystack.len and (haystack[end] < 0x80 or haystack[end] >= 0xc0)))) {
+    while (splits(haystack, end)) {
         if (anchored) return null;
         again.start += 1;
         end = try once(gpa, nfa, haystack, again, anchored, slots) orelse return null;
     }
     return end;
+}
+
+/// Whether a match ending at `end` would split a code point: a valid UTF-8 sequence starts before
+/// `end` and ends past it. Bytes of no valid sequence are no code point's, so they split none;
+/// past the haystack's end nothing ends.
+fn splits(haystack: []const u8, end: usize) bool {
+    if (end > haystack.len) return true;
+    var from = end -| 3;
+    while (from < end) : (from += 1) {
+        const len = std.unicode.utf8ByteSequenceLength(haystack[from]) catch continue;
+        if (from + len > end and from + len <= haystack.len and std.unicode.utf8ValidateSlice(haystack[from..][0..len])) return true;
+    }
+    return false;
 }

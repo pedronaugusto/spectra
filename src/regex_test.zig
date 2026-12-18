@@ -96,6 +96,22 @@ fn expectGroups(pattern: []const u8, syntax: Syntax, haystack: []const u8, want:
     try testing.expectEqualSlices(?Regex.Span, want, got);
 }
 
+test "in UTF-8, a match may end before a byte of no code point, and never inside one" {
+    var re = try compiled("a|", .{});
+    defer re.deinit();
+    var cache = try re.cache(gpa);
+    defer cache.deinit();
+    // `\x80` after `a` is no code point's: the match `a` splits none, and stands.
+    const stray: Regex.Input = .{ .haystack = "a\x80", .span = .{ .start = 0, .end = 1 } };
+    try testing.expectEqual(@as(?Regex.Span, .{ .start = 0, .end = 1 }), try re.find(&cache, stray));
+    try testing.expectEqual(@as(?Regex.Span, .{ .start = 0, .end = 1 }), try re.find(&cache, .of("a\x80")));
+    // A sequence cut short is no code point either.
+    try testing.expectEqual(@as(?Regex.Span, .{ .start = 0, .end = 1 }), try re.find(&cache, .of("a\x98\x83")));
+    // Inside `é` an empty match would split it: the next one is after it.
+    const inside: Regex.Input = .{ .haystack = "\xc3\xa9", .span = .{ .start = 1, .end = 2 } };
+    try testing.expectEqual(@as(?Regex.Span, .{ .start = 2, .end = 2 }), try re.find(&cache, inside));
+}
+
 test "an ECMAScript iteration starts with its atom's captures cleared; Rust's keep the last" {
     const ab: Regex.Span = .{ .start = 0, .end = 2 };
     try expectGroups("(?:(a)|b)+", ecma, "ab", &.{ ab, null });
@@ -226,7 +242,9 @@ var agreed: struct { backtracked: usize = 0, deep: usize = 0, too_long: usize = 
 
 test "fuzz: the PikeVM's match and captures are the backtracker's" {
     agreed = .{};
-    try shakedown.check(gpa, {}, anyAgreement, .{ .cases = 5000, .seed = 0x91e });
+    // `a|` on `a\x80` in 0..1: the match `a` passed over as if it split a code point, while
+    // is-match stopped at the empty one at 0.
+    try shakedown.check(gpa, {}, anyAgreement, .{ .cases = 5000, .seed = 0x91e, .regressions = &.{"2:0:8:0:2:0:c:0:0:0:1"} });
     // Under Zig's fuzzer the property runs the fuzzer's inputs, not these cases: nothing to count.
     if (fuzzing) return;
     errdefer std.debug.print("{any}\n", .{agreed});

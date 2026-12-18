@@ -416,9 +416,24 @@ pub fn longestFor(p: *const Plan, capacity: usize) ?usize {
     return if (words == 0) 0 else words * @bitSizeOf(usize) - 1;
 }
 
-fn isBoundary(haystack: []const u8, at: usize) bool {
+/// Whether a match may end at `at`, every engine's rule: the haystack's end, or a place no code
+/// point's encoding spans. In UTF-8 that is wherever a code point begins; in bytes that are not,
+/// a continuation byte of no valid sequence (a stray one, or one after a sequence cut short) is
+/// no code point's, so it splits none, and a match may end before it.
+pub fn isBoundary(haystack: []const u8, at: usize) bool {
     if (at >= haystack.len) return at == haystack.len;
-    return haystack[at] < 0x80 or haystack[at] >= 0xc0;
+    if (haystack[at] & 0xc0 != 0x80) return true;
+    // A continuation byte: inside the sequence its nearest byte before that is not one begins,
+    // if that sequence is valid and reaches it.
+    var back: usize = 1;
+    while (back <= 3 and back <= at) : (back += 1) {
+        const lead = haystack[at - back];
+        if (lead & 0xc0 == 0x80) continue;
+        const len = std.unicode.utf8ByteSequenceLength(lead) catch return true;
+        if (len <= back or at - back + len > haystack.len) return true;
+        return !std.unicode.utf8ValidateSlice(haystack[at - back ..][0..len]);
+    }
+    return true;
 }
 
 /// Builds every stored row of `p` over `haystack`, innermost first, with their streams;

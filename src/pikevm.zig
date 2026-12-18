@@ -210,11 +210,8 @@ pub fn search(nfa: *const Nfa, cache: *Cache, input: Input, slots: []?usize) ?us
     return end;
 }
 
-/// Whether `at` begins a code point's encoding, or is the haystack's end.
-pub fn isBoundary(haystack: []const u8, at: usize) bool {
-    if (at >= haystack.len) return at == haystack.len;
-    return haystack[at] < 0x80 or haystack[at] >= 0xc0;
-}
+/// Whether a match may end at `at` (`oracle.isBoundary`).
+pub const isBoundary = oracle.isBoundary;
 
 fn searchOnce(nfa: *const Nfa, cache: *Cache, input: Input, slots: []?usize) ?usize {
     if (input.span.start > input.span.end) return null;
