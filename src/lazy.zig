@@ -814,7 +814,8 @@ fn next(nfa: *const Nfa, d: *const Dfa, c: *Cache, from_id: u32, unit: ?u8, col:
     var keys = seeds;
     if (matched > 0) {
         const pats = c.joined[c.joined.len - d.patterns ..][0..matched];
-        std.mem.sort(Key, pats, {}, std.sort.asc(Key));
+        // Unstable: keys that compare equal are the same key, so no order among them is seen.
+        std.mem.sortUnstable(Key, pats, {}, std.sort.asc(Key));
         @memmove(c.joined[seeds.len..][0..matched], pats);
         @memcpy(c.joined[0..seeds.len], seeds);
         keys = c.joined[0 .. seeds.len + matched];

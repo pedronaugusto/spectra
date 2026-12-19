@@ -109,7 +109,8 @@ pub fn Set(comptime T: type, comptime max: T) type {
         fn canonicalize(s: *Self) void {
             const list = s.ranges.items;
             if (list.len == 0) return;
-            std.mem.sort(Range, list, {}, struct {
+            // Unstable: ranges equal in both bounds are the same range, so no order among them is seen.
+            std.mem.sortUnstable(Range, list, {}, struct {
                 fn less(_: void, a: Range, b: Range) bool {
                     return a[0] < b[0] or (a[0] == b[0] and a[1] < b[1]);
                 }

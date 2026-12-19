@@ -703,7 +703,8 @@ const Translator = struct {
             for (copy, 0..) |*cp, i| cp.* = @intCast(std.mem.readInt(u32, key.*[i * @sizeOf(u32) ..][0..@sizeOf(u32)], .native));
             try list.append(t.arena, copy);
         }
-        std.mem.sort([]const u21, list.items, {}, longerFirst);
+        // Unstable: the strings come from a set, so they are distinct and `longerFirst` orders them totally.
+        std.mem.sortUnstable([]const u21, list.items, {}, longerFirst);
         var alternatives: std.ArrayList(Hir.Index) = .empty;
         for (list.items) |string| try alternatives.append(t.arena, try t.stringNode(string, span));
         if (!value.set.isEmpty()) try alternatives.append(t.arena, set_node);

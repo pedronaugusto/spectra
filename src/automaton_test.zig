@@ -256,7 +256,8 @@ test "the recipe for Stale and GaveUp keeps a walker's answers those of an unbou
                 for (word) |*b| b.* = "ab"[random.uintLessThan(usize, 2)];
                 try words.append(a, word);
             }
-            std.mem.sort([]const u8, words.items, {}, struct {
+            // Unstable: words that compare equal hold the same bytes, so no order among them is seen.
+            std.mem.sortUnstable([]const u8, words.items, {}, struct {
                 fn less(_: void, x: []const u8, y: []const u8) bool {
                     return std.mem.order(u8, x, y) == .lt;
                 }
