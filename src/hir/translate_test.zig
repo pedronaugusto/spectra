@@ -9,6 +9,7 @@ const translate_mod = @import("translate.zig");
 const xenoglyph = @import("xenoglyph");
 const Limits = @import("../Limits.zig");
 const testing = std.testing;
+const expect = @import("shakedown").expect;
 
 const ecma: Syntax = .{ .dialect = .ecmascript };
 const annex_b: Syntax = .{ .dialect = .ecmascript, .unicode = false };
@@ -125,11 +126,11 @@ fn expectRefused(pattern: []const u8, syntax: Syntax, err: anyerror, reason: par
     var s: State = .{};
     defer s.deinit();
     var d: parse_mod.Diagnostic = .{};
-    testing.expectError(err, hirOf(s.arena(), pattern, syntax, &d)) catch |e| {
+    expect.failure(err, hirOf(s.arena(), pattern, syntax, &d)) catch |e| {
         std.debug.print("/{s}/\n", .{pattern});
         return e;
     };
-    testing.expectEqual(reason, d.reason) catch |e| {
+    expect.equal(reason, d.reason) catch |e| {
         std.debug.print("/{s}/\n", .{pattern});
         return e;
     };
@@ -428,7 +429,7 @@ fn charge(pattern: []const u8, syntax: Syntax, limits: Limits) !Charge {
     var spent: usize = 0;
     var d: parse_mod.Diagnostic = .{};
     const hir = translate_mod.translateCounted(a, &ast, syntax, limits, &d, &spent) catch |err| {
-        if (err == error.TooLarge) try testing.expectEqual(.nfa_too_large, d.reason);
+        if (err == error.TooLarge) try expect.equal(.nfa_too_large, d.reason);
         return .{ .spent = spent, .out = 0, .refused = err };
     };
     return .{ .spent = spent, .out = hirBytes(&hir), .refused = null };
@@ -461,7 +462,7 @@ test "a class of many characters costs what it names and holds, in any order" {
     }
     try p.append(s.arena(), ']');
     const c = try charge(p.items, .{}, .{});
-    try testing.expectEqual(null, c.refused);
+    try expect.equal(null, c.refused);
     try testing.expect(c.spent <= per_byte * (p.items.len + c.out));
 }
 
@@ -482,7 +483,7 @@ test "a class naming one property many times is one set, charged once" {
         for ([_]usize{ 1, 400, (64 * 1024 - 8) / shape.item.len }) |count| {
             const pattern = try repeated(a, shape.open, shape.item, count, "]");
             const c = try charge(pattern, shape.syntax, .{});
-            try testing.expectEqual(null, c.refused);
+            try expect.equal(null, c.refused);
             const named = letters * @sizeOf([2]u21);
             try testing.expect(c.spent <= per_byte * (named + c.out));
             if (once) |first| try testing.expect(c.spent <= first + first / 4) else once = c.spent;
@@ -500,15 +501,15 @@ test "a property alone, closed under case each time it is written, is charged ea
     const a = s.arena();
     const many = try repeated(a, "(?i)", "\\pL", (64 * 1024 - 8) / 3, "");
     const big = try charge(many, .{}, .{});
-    try testing.expectEqual(@as(?anyerror, error.TooLarge), big.refused);
+    try expect.equal(@as(?anyerror, error.TooLarge), big.refused);
     try testing.expect(big.spent <= (Limits{}).nfa.raw());
     const c = try charge(try repeated(a, "(?i)", "\\pL", 10, ""), .{}, .{});
-    try testing.expectEqual(null, c.refused);
+    try expect.equal(null, c.refused);
     try testing.expect(c.spent <= per_byte * (40 + c.out));
 }
 
 test "a limit smaller than a class refuses it" {
     const c = try charge("\\p{L}", ecma, .{ .nfa = .literal("1KiB") });
-    try testing.expectEqual(@as(?anyerror, error.TooLarge), c.refused);
+    try expect.equal(@as(?anyerror, error.TooLarge), c.refused);
     try testing.expect(c.spent <= 1024);
 }

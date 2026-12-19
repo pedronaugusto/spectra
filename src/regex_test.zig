@@ -13,6 +13,7 @@ const onepass = @import("onepass.zig");
 const lazy = @import("lazy.zig");
 const grammar = @import("testing/grammar.zig");
 const testing = std.testing;
+const expect = @import("shakedown").expect;
 const fuzzing = @import("builtin").fuzz;
 const gpa = testing.allocator;
 
@@ -29,16 +30,16 @@ test "is-match, find, captures and names" {
     defer cache.deinit();
     try testing.expect(try re.isMatch(&cache, "on 2026-11 then"));
     try testing.expect(!(try re.isMatch(&cache, "on 26-11")));
-    try testing.expectEqual(@as(?Regex.Span, .{ .start = 3, .end = 10 }), (try re.find(&cache, .of("on 2026-11 then"))));
-    try testing.expectEqual(@as(u32, 4), re.captureCount());
-    try testing.expectEqual(@as(?u32, 1), re.captureIndex("year"));
-    try testing.expectEqual(@as(?u32, null), re.captureIndex("month"));
+    try expect.equal(@as(?Regex.Span, .{ .start = 3, .end = 10 }), (try re.find(&cache, .of("on 2026-11 then"))));
+    try expect.equal(@as(u32, 4), re.captureCount());
+    try expect.equal(@as(?u32, 1), re.captureIndex("year"));
+    try expect.equal(@as(?u32, null), re.captureIndex("month"));
     var groups: [4]?Regex.Span = undefined;
     try testing.expect(try re.captures(&cache, .of("on 2026-11 then"), &groups));
-    try testing.expectEqual(@as(?Regex.Span, .{ .start = 3, .end = 10 }), groups[0]);
-    try testing.expectEqual(@as(?Regex.Span, .{ .start = 3, .end = 7 }), groups[1]);
-    try testing.expectEqual(@as(?Regex.Span, .{ .start = 8, .end = 10 }), groups[2]);
-    try testing.expectEqual(@as(?Regex.Span, null), groups[3]);
+    try expect.equal(@as(?Regex.Span, .{ .start = 3, .end = 10 }), groups[0]);
+    try expect.equal(@as(?Regex.Span, .{ .start = 3, .end = 7 }), groups[1]);
+    try expect.equal(@as(?Regex.Span, .{ .start = 8, .end = 10 }), groups[2]);
+    try expect.equal(@as(?Regex.Span, null), groups[3]);
 }
 
 test "a span of the haystack is searched, its assertions seeing the whole haystack" {
@@ -47,14 +48,14 @@ test "a span of the haystack is searched, its assertions seeing the whole haysta
     var cache = try re.cache(gpa);
     defer cache.deinit();
     // `^` holds at the haystack's start only, not the span's.
-    try testing.expectEqual(@as(?Regex.Span, null), (try re.find(&cache, .{ .haystack = "xab", .span = .{ .start = 1, .end = 2 } })));
-    try testing.expectEqual(@as(?Regex.Span, .{ .start = 2, .end = 3 }), (try re.find(&cache, .{ .haystack = "xab", .span = .{ .start = 1, .end = 3 } })));
+    try expect.equal(@as(?Regex.Span, null), (try re.find(&cache, .{ .haystack = "xab", .span = .{ .start = 1, .end = 2 } })));
+    try expect.equal(@as(?Regex.Span, .{ .start = 2, .end = 3 }), (try re.find(&cache, .{ .haystack = "xab", .span = .{ .start = 1, .end = 3 } })));
     var anchored = try compiled("b", .{});
     defer anchored.deinit();
     var c2 = try anchored.cache(gpa);
     defer c2.deinit();
-    try testing.expectEqual(@as(?Regex.Span, null), (try anchored.find(&c2, .{ .haystack = "ab", .span = .{ .start = 0, .end = 2 }, .anchored = true })));
-    try testing.expectEqual(@as(?Regex.Span, .{ .start = 1, .end = 2 }), (try anchored.find(&c2, .{ .haystack = "ab", .span = .{ .start = 1, .end = 2 }, .anchored = true })));
+    try expect.equal(@as(?Regex.Span, null), (try anchored.find(&c2, .{ .haystack = "ab", .span = .{ .start = 0, .end = 2 }, .anchored = true })));
+    try expect.equal(@as(?Regex.Span, .{ .start = 1, .end = 2 }), (try anchored.find(&c2, .{ .haystack = "ab", .span = .{ .start = 1, .end = 2 }, .anchored = true })));
 }
 
 fn expectAll(pattern: []const u8, syntax: Syntax, haystack: []const u8, want: []const [2]usize) !void {
@@ -67,7 +68,7 @@ fn expectAll(pattern: []const u8, syntax: Syntax, haystack: []const u8, want: []
     defer got.deinit(gpa);
     while (try it.next()) |m| try got.append(gpa, .{ m.start, m.end });
     errdefer std.debug.print("/{s}/ on \"{s}\": {any}\n", .{ pattern, haystack, got.items });
-    try testing.expectEqualSlices([2]usize, want, got.items);
+    try expect.equalSlices([2]usize, want, got.items);
 }
 
 test "every match in turn: an empty match right after another is passed over, and none splits a code point" {
@@ -93,7 +94,7 @@ fn expectGroups(pattern: []const u8, syntax: Syntax, haystack: []const u8, want:
     defer gpa.free(got);
     try testing.expect(try re.captures(&cache, .of(haystack), got));
     errdefer std.debug.print("/{s}/ on \"{s}\": {any}\n", .{ pattern, haystack, got });
-    try testing.expectEqualSlices(?Regex.Span, want, got);
+    try expect.equalSlices(?Regex.Span, want, got);
 }
 
 test "in UTF-8, a match may end before a byte of no code point, and never inside one" {
@@ -103,13 +104,13 @@ test "in UTF-8, a match may end before a byte of no code point, and never inside
     defer cache.deinit();
     // `\x80` after `a` is no code point's: the match `a` splits none, and stands.
     const stray: Regex.Input = .{ .haystack = "a\x80", .span = .{ .start = 0, .end = 1 } };
-    try testing.expectEqual(@as(?Regex.Span, .{ .start = 0, .end = 1 }), try re.find(&cache, stray));
-    try testing.expectEqual(@as(?Regex.Span, .{ .start = 0, .end = 1 }), try re.find(&cache, .of("a\x80")));
+    try expect.equal(@as(?Regex.Span, .{ .start = 0, .end = 1 }), try re.find(&cache, stray));
+    try expect.equal(@as(?Regex.Span, .{ .start = 0, .end = 1 }), try re.find(&cache, .of("a\x80")));
     // A sequence cut short is no code point either.
-    try testing.expectEqual(@as(?Regex.Span, .{ .start = 0, .end = 1 }), try re.find(&cache, .of("a\x98\x83")));
+    try expect.equal(@as(?Regex.Span, .{ .start = 0, .end = 1 }), try re.find(&cache, .of("a\x98\x83")));
     // Inside `é` an empty match would split it: the next one is after it.
     const inside: Regex.Input = .{ .haystack = "\xc3\xa9", .span = .{ .start = 1, .end = 2 } };
-    try testing.expectEqual(@as(?Regex.Span, .{ .start = 2, .end = 2 }), try re.find(&cache, inside));
+    try expect.equal(@as(?Regex.Span, .{ .start = 2, .end = 2 }), try re.find(&cache, inside));
 }
 
 test "an ECMAScript iteration starts with its atom's captures cleared; Rust's keep the last" {
@@ -141,13 +142,13 @@ test "an ECMAScript iteration past the minimum that matches empty fails; Rust's 
 
 test "a refused pattern says where and why" {
     var d: Regex.Diagnostic = .{};
-    try testing.expectError(error.Invalid, Regex.compile(gpa, .init("a(b"), .{ .diagnostic = &d }));
+    try expect.failure(error.Invalid, Regex.compile(gpa, .init("a(b"), .{ .diagnostic = &d }));
     try testing.expect(d.reason != .none);
     d = .{};
-    try testing.expectError(error.Unsupported, Regex.compile(gpa, .init("(a)\\1"), .{ .syntax = ecma, .diagnostic = &d }));
-    try testing.expectEqual(Regex.Diagnostic{ .span = .{ .start = 3, .end = 5 }, .reason = .unsupported_backreference }, d);
+    try expect.failure(error.Unsupported, Regex.compile(gpa, .init("(a)\\1"), .{ .syntax = ecma, .diagnostic = &d }));
+    try expect.equal(Regex.Diagnostic{ .span = .{ .start = 3, .end = 5 }, .reason = .unsupported_backreference }, d);
     d = .{};
-    try testing.expectError(error.TooLarge, Regex.compile(gpa, .init("(?:\\pL{1000}){1000}"), .{ .diagnostic = &d }));
+    try expect.failure(error.TooLarge, Regex.compile(gpa, .init("(?:\\pL{1000}){1000}"), .{ .diagnostic = &d }));
 }
 
 // The PikeVM against the backtracker.
@@ -193,24 +194,24 @@ fn anyAgreement(_: void, case: *shakedown.Case) !void {
     const want_end = try backtrack.search(case.gpa, &re.nfa, h, .{ .start = lo, .end = hi }, anchored, want);
     const got = cache.pike.slots;
     const got_end = pikevm.search(&re.nfa, &cache.pike, input, got);
-    try testing.expectEqual(want_end, got_end);
-    if (got_end != null) try testing.expectEqualSlices(?usize, want, got);
+    try expect.equal(want_end, got_end);
+    if (got_end != null) try expect.equalSlices(?usize, want, got);
     // Is-match agrees, and stops no later than the match.
     var earliest = input;
     earliest.earliest = true;
-    try testing.expectEqual(want_end != null, pikevm.search(&re.nfa, &cache.pike, earliest, &.{}) != null);
+    try expect.equal(want_end != null, pikevm.search(&re.nfa, &cache.pike, earliest, &.{}) != null);
     // The one-pass DFA, anchored, finds the same, every slot.
     if (re.onepass) |*d| if (anchored) {
-        try testing.expectEqual(want_end, onepass.search(d, input, got));
-        if (want_end != null) try testing.expectEqualSlices(?usize, want, got);
+        try expect.equal(want_end, onepass.search(d, input, got));
+        if (want_end != null) try expect.equalSlices(?usize, want, got);
         agreed.onepass += 1;
     };
     // The bounded backtracker finds the same, every slot, where the span fits its bits, or its
     // stack fills.
     if (re.backtracker) |b| if (hi - lo <= b.longest().?) {
         if (bounded.search(&re.nfa, &cache.back.?, input, got)) |ended| {
-            try testing.expectEqual(want_end, ended);
-            if (ended != null) try testing.expectEqualSlices(?usize, want, got);
+            try expect.equal(want_end, ended);
+            if (ended != null) try expect.equalSlices(?usize, want, got);
             agreed.backtracked += 1;
         } else |_| agreed.deep += 1;
     } else {
@@ -218,23 +219,23 @@ fn anyAgreement(_: void, case: *shakedown.Case) !void {
     };
     // The lazy DFA finds the same end, or quits or gives up; with `earliest`, whether one exists.
     if (re.dfa) |*d| {
-        if (lazy.search(&re.nfa, d, &cache.lazy.?, input)) |ended| try testing.expectEqual(want_end, ended) else |_| {}
-        if (lazy.search(&re.nfa, d, &cache.lazy.?, earliest)) |any| try testing.expectEqual(want_end != null, any != null) else |_| {}
+        if (lazy.search(&re.nfa, d, &cache.lazy.?, input)) |ended| try expect.equal(want_end, ended) else |_| {}
+        if (lazy.search(&re.nfa, d, &cache.lazy.?, earliest)) |any| try expect.equal(want_end != null, any != null) else |_| {}
     }
     // And the public engine, on whichever path it takes: the match, and every group's span.
     if (try re.find(&cache, input)) |m| {
-        try testing.expectEqual(want_end, m.end);
-        try testing.expectEqual(want[0], m.start);
-    } else try testing.expectEqual(null, want_end);
+        try expect.equal(want_end, m.end);
+        try expect.equal(want[0], m.start);
+    } else try expect.equal(null, want_end);
     const groups = try case.gpa.alloc(?Regex.Span, re.captureCount());
     defer case.gpa.free(groups);
     if (try re.captures(&cache, input, groups)) {
         try testing.expect(want_end != null);
         for (groups, 0..) |g, k| {
             const w: ?Regex.Span = if (want[2 * k]) |start| .{ .start = start, .end = want[2 * k + 1].? } else null;
-            try testing.expectEqual(w, g);
+            try expect.equal(w, g);
         }
-    } else try testing.expectEqual(null, want_end);
+    } else try expect.equal(null, want_end);
 }
 
 /// What the fuzz above reached of the bounded backtracker.
@@ -307,7 +308,7 @@ fn anyLazy(_: void, case: *shakedown.Case) !void {
         const want = pikevm.search(&re.nfa, &cache.pike, input, &slots);
         var from: usize = undefined;
         if (lazy.searchFrom(&re.nfa, d, &cache.lazy.?, input, &from, if (re.prefilter) |*p| p else null, null)) |got| {
-            try testing.expectEqual(want, got);
+            try expect.equal(want, got);
             reached.answered += 1;
             if (re.nfa.loop_checks) reached.checked += 1;
             // Read back from the end, the earliest start of a match ending there is the
@@ -316,7 +317,7 @@ fn anyLazy(_: void, case: *shakedown.Case) !void {
                 var back = input;
                 back.span = .{ .start = from, .end = end };
                 if (lazy.searchReverse(&r.nfa, &r.dfa, &cache.reverse.?, back)) |start| {
-                    try testing.expectEqual(slots[0], start);
+                    try expect.equal(slots[0], start);
                     reached.reversed += 1;
                     if (re.nfa.loop_checks) reached.reversed_checked += 1;
                 } else |err| switch (err) {
@@ -329,7 +330,7 @@ fn anyLazy(_: void, case: *shakedown.Case) !void {
             error.GaveUp => reached.gave_up += 1,
         }
         input.earliest = true;
-        if (lazy.search(&re.nfa, d, &cache.lazy.?, input)) |got| try testing.expectEqual(want != null, got != null) else |_| {}
+        if (lazy.search(&re.nfa, d, &cache.lazy.?, input)) |got| try expect.equal(want != null, got != null) else |_| {}
     }
     reached.cleared += cache.lazy.?.clears;
 }
@@ -361,14 +362,14 @@ test "the lazy DFA runs a position's closure whole, as the PikeVM does: an alter
         var cache = try re.cache(gpa);
         defer cache.deinit();
         const want = pikevm.search(&re.nfa, &cache.pike, .of(case.haystack), &.{});
-        try testing.expectEqual(want, try lazy.search(&re.nfa, &re.dfa.?, &cache.lazy.?, .of(case.haystack)));
+        try expect.equal(want, try lazy.search(&re.nfa, &re.dfa.?, &cache.lazy.?, .of(case.haystack)));
     };
     var re = try compiled("(?:\\b|a)*", .{});
     defer re.deinit();
     var cache = try re.cache(gpa);
     defer cache.deinit();
-    try testing.expectEqual(Regex.Span{ .start = 0, .end = 0 }, (try re.find(&cache, .of("a"))).?);
-    try testing.expectEqual(.lazy_dfa, cache.last);
+    try expect.equal(Regex.Span{ .start = 0, .end = 0 }, (try re.find(&cache, .of("a"))).?);
+    try expect.equal(.lazy_dfa, cache.last);
 }
 
 // The linear bound, counted.
@@ -408,7 +409,7 @@ test "a search's work is linear in the haystack on what makes a backtracker expo
         errdefer std.debug.print("/{s}/: {d} then {d}\n", .{ case.pattern, small.visited, large.visited });
         var re = try compiled(case.pattern, case.syntax);
         defer re.deinit();
-        try testing.expectEqual(case.checked, re.nfa.loop_checks);
+        try expect.equal(case.checked, re.nfa.loop_checks);
         // Each position enters each thread at most twice in the PikeVM, and once more in a
         // state the lazy DFA builds, which reads each byte once more.
         try testing.expect(large.visited <= 3 * large.threads * (big.len + 1) + big.len);
@@ -425,7 +426,7 @@ test "a cache holds what Limits.cache bounds: counted once, refused at compile p
     try testing.expect(re.engines().lazy_dfa);
     var counting: std.testing.FailingAllocator = .init(testing.allocator, .{});
     var cache = try re.cache(counting.allocator());
-    try testing.expectEqual(want, counting.allocated_bytes);
+    try expect.equal(want, counting.allocated_bytes);
     cache.deinit();
 
     // At the figure it compiles; a byte under it is refused by name.
@@ -434,8 +435,8 @@ test "a cache holds what Limits.cache bounds: counted once, refused at compile p
     held.deinit();
     var d: Regex.Diagnostic = .{};
     const under: Limits = .{ .cache = .fromRaw(want - 1) };
-    try testing.expectError(error.TooLarge, Regex.compile(testing.allocator, .init("(a)(b)+(?:c|d|e)\\w{3}"), .{ .limits = under, .diagnostic = &d }));
-    try testing.expectEqual(.cache_too_large, d.reason);
+    try expect.failure(error.TooLarge, Regex.compile(testing.allocator, .init("(a)(b)+(?:c|d|e)\\w{3}"), .{ .limits = under, .diagnostic = &d }));
+    try expect.equal(.cache_too_large, d.reason);
 
     // Many groups in a row: the slot tables grow as states times groups. 300 fit the default,
     // 500 do not.
@@ -443,8 +444,8 @@ test "a cache holds what Limits.cache bounds: counted once, refused at compile p
     defer a.deinit();
     var few = try Regex.compile(testing.allocator, .init(try repeatText(a.allocator(), "(a)", 300)), .{});
     few.deinit();
-    try testing.expectError(error.TooLarge, Regex.compile(testing.allocator, .init(try repeatText(a.allocator(), "(a)", 500)), .{ .diagnostic = &d }));
-    try testing.expectEqual(.cache_too_large, d.reason);
+    try expect.failure(error.TooLarge, Regex.compile(testing.allocator, .init(try repeatText(a.allocator(), "(a)", 500)), .{ .diagnostic = &d }));
+    try expect.equal(.cache_too_large, d.reason);
 }
 
 fn repeatText(a: std.mem.Allocator, unit: []const u8, n: usize) ![]const u8 {
@@ -476,12 +477,12 @@ test "a lazy DFA that clears too often gives up, the PikeVM searches the span fr
         var cache = try re.cache(gpa);
         defer cache.deinit();
         const got = (try re.find(&cache, .of(big[0..n])));
-        try testing.expectEqual(.lazy_dfa_fell_back, cache.last);
-        try testing.expectEqual((try alone.find(&alone_cache, .of(big[0..n]))), got);
+        try expect.equal(.lazy_dfa_fell_back, cache.last);
+        try expect.equal((try alone.find(&alone_cache, .of(big[0..n]))), got);
         work[i] = .{ .lazy = cache.lazy.?.visited, .pike = cache.pike.visited };
     }
     // The give-up comes at the same byte whatever follows: the lazy DFA's work does not grow.
-    try testing.expectEqual(work[0].lazy, work[1].lazy);
+    try expect.equal(work[0].lazy, work[1].lazy);
     // Four times the haystack is four times the work, both engines' together.
     errdefer std.debug.print("{any}\n", .{work});
     try testing.expect(work[1].lazy + work[1].pike <= 4 * (work[0].lazy + work[0].pike));
@@ -495,7 +496,7 @@ test "a reverse lazy DFA that gives up leaves the start to the PikeVM, over the 
     const pattern = "(a|b){20}a(a|b)*";
     var re = try Regex.compile(gpa, .init(pattern), .{ .limits = .{ .lazy_dfa = .literal("64KiB") } });
     defer re.deinit();
-    try testing.expectEqual(Regex.Engines{ .lazy_dfa = true, .reverse_dfa = true, .backtrack = true, .onepass = true, .prefilter = true }, re.engines());
+    try expect.equal(Regex.Engines{ .lazy_dfa = true, .reverse_dfa = true, .backtrack = true, .onepass = true, .prefilter = true }, re.engines());
     const big = try gpa.alloc(u8, 64 * 1024);
     defer gpa.free(big);
     var prng: std.Random.DefaultPrng = .init(0x7e5e);
@@ -505,9 +506,9 @@ test "a reverse lazy DFA that gives up leaves the start to the PikeVM, over the 
     for ([_]usize{ 16 * 1024, big.len }, 0..) |n, i| {
         var cache = try re.cache(gpa);
         defer cache.deinit();
-        try testing.expectEqual(Regex.Span{ .start = 0, .end = n }, (try re.find(&cache, .of(big[0..n]))).?);
-        try testing.expectEqual(.lazy_dfa, cache.last);
-        try testing.expectEqual(.reverse_dfa_fell_back, cache.last_start);
+        try expect.equal(Regex.Span{ .start = 0, .end = n }, (try re.find(&cache, .of(big[0..n]))).?);
+        try expect.equal(.lazy_dfa, cache.last);
+        try expect.equal(.reverse_dfa_fell_back, cache.last_start);
         work[i] = .{ .reverse = cache.reverse.?.visited, .pike = cache.pike.visited };
     }
     errdefer std.debug.print("{any}\n", .{work});
@@ -537,8 +538,8 @@ test "the reverse lazy DFA finds where the leftmost-first match starts, with eac
         var cache = try re.cache(gpa);
         defer cache.deinit();
         errdefer std.debug.print("/{s}/ on {s}\n", .{ case.pattern, case.haystack });
-        try testing.expectEqual(case.want, (try re.find(&cache, .of(case.haystack))).?);
-        try testing.expectEqual(.reverse_dfa, cache.last_start);
+        try expect.equal(case.want, (try re.find(&cache, .of(case.haystack))).?);
+        try expect.equal(.reverse_dfa, cache.last_start);
     }
 }
 
@@ -553,31 +554,31 @@ test "a look that needs more than a byte quits the lazy DFA on a byte past 0x7f,
         defer re.deinit();
         var cache = try re.cache(gpa);
         defer cache.deinit();
-        try testing.expectEqual(case.want[0], (try re.find(&cache, .of(case.ascii))).?);
-        try testing.expectEqual(.lazy_dfa, cache.last);
-        try testing.expectEqual(case.want[1], (try re.find(&cache, .of(case.wide))).?);
-        try testing.expectEqual(.lazy_dfa_fell_back, cache.last);
+        try expect.equal(case.want[0], (try re.find(&cache, .of(case.ascii))).?);
+        try expect.equal(.lazy_dfa, cache.last);
+        try expect.equal(case.want[1], (try re.find(&cache, .of(case.wide))).?);
+        try expect.equal(.lazy_dfa_fell_back, cache.last);
     }
     // ASCII's `\b` reads one byte: no quit.
     var re = try compiled("(?-u:\\b)b", .{});
     defer re.deinit();
     var cache = try re.cache(gpa);
     defer cache.deinit();
-    try testing.expectEqual(Regex.Span{ .start = 3, .end = 4 }, (try re.find(&cache, .of("\u{e9} b"))).?);
-    try testing.expectEqual(.lazy_dfa, cache.last);
+    try expect.equal(Regex.Span{ .start = 3, .end = 4 }, (try re.find(&cache, .of("\u{e9} b"))).?);
+    try expect.equal(.lazy_dfa, cache.last);
 }
 
 test "a store too small for the fewest states leaves the pattern no lazy DFA, and says so" {
     var re = try Regex.compile(gpa, .init("a+b"), .{ .limits = .{ .lazy_dfa = .fromRaw(64) } });
     defer re.deinit();
-    try testing.expectEqual(Regex.Engines{ .lazy_dfa = false, .reverse_dfa = false, .backtrack = true, .onepass = true, .prefilter = false }, re.engines());
+    try expect.equal(Regex.Engines{ .lazy_dfa = false, .reverse_dfa = false, .backtrack = true, .onepass = true, .prefilter = false }, re.engines());
     var cache = try re.cache(gpa);
     defer cache.deinit();
-    try testing.expectEqual(Regex.Span{ .start = 1, .end = 4 }, (try re.find(&cache, .of("xaab"))).?);
-    try testing.expectEqual(.pikevm, cache.last);
+    try expect.equal(Regex.Span{ .start = 1, .end = 4 }, (try re.find(&cache, .of("xaab"))).?);
+    try expect.equal(.pikevm, cache.last);
     var roomy = try Regex.compile(gpa, .init("a+b"), .{});
     defer roomy.deinit();
-    try testing.expectEqual(Regex.Engines{ .lazy_dfa = true, .reverse_dfa = true, .backtrack = true, .onepass = true, .prefilter = false }, roomy.engines());
+    try expect.equal(Regex.Engines{ .lazy_dfa = true, .reverse_dfa = true, .backtrack = true, .onepass = true, .prefilter = false }, roomy.engines());
 }
 
 // Every match in turn, counted.
@@ -611,7 +612,7 @@ test "every match in turn is linear over many matches and near misses, and quadr
         const small = try iterationWork(pattern, try repeatText(a, unit, 1000));
         const large = try iterationWork(pattern, try repeatText(a, unit, 4000));
         errdefer std.debug.print("/{s}/: {any} then {any}\n", .{ pattern, small, large });
-        try testing.expectEqual(4 * small.matches, large.matches);
+        try expect.equal(4 * small.matches, large.matches);
         try testing.expect(large.work <= 4 * small.work + 64);
     }
     // `\w+X|\w` over word bytes and no X: each match is one byte, but the preferred `\w+X` lives to
@@ -620,7 +621,7 @@ test "every match in turn is linear over many matches and near misses, and quadr
     // `Regex.findAll` says so.
     const small = try iterationWork("\\w+X|\\w", try repeatText(a, "w", 1000));
     const large = try iterationWork("\\w+X|\\w", try repeatText(a, "w", 2000));
-    try testing.expectEqual(@as(usize, 1000), small.matches);
+    try expect.equal(@as(usize, 1000), small.matches);
     try testing.expect(large.work >= 3 * small.work and large.work <= 5 * small.work);
 }
 
@@ -641,7 +642,7 @@ test "a pattern whose every match ends at the haystack's end is read back from t
         var re = try compiled(case.pattern, case.syntax);
         defer re.deinit();
         errdefer std.debug.print("/{s}/\n", .{case.pattern});
-        try testing.expectEqual(case.want, re.strategy);
+        try expect.equal(case.want, re.strategy);
     }
     var re = try compiled("(\\w+)\\z", .{});
     defer re.deinit();
@@ -654,19 +655,19 @@ test "a pattern whose every match ends at the haystack's end is read back from t
         var cache = try re.cache(gpa);
         defer cache.deinit();
         const h = try std.mem.concat(arena.allocator(), u8, &.{ try repeatText(arena.allocator(), "ab ", n), "end" });
-        try testing.expectEqual(Regex.Span{ .start = h.len - 3, .end = h.len }, (try re.find(&cache, .of(h))).?);
-        try testing.expectEqual(.reverse_anchored, cache.last);
-        try testing.expectEqual(0, cache.lazy.?.visited + cache.pike.visited + cache.back.?.explored);
+        try expect.equal(Regex.Span{ .start = h.len - 3, .end = h.len }, (try re.find(&cache, .of(h))).?);
+        try expect.equal(.reverse_anchored, cache.last);
+        try expect.equal(0, cache.lazy.?.visited + cache.pike.visited + cache.back.?.explored);
         work[i] = cache.reverse.?.visited;
         var groups: [2]?Regex.Span = undefined;
         try testing.expect(try re.captures(&cache, .of(h), &groups));
-        try testing.expectEqual(Regex.Span{ .start = h.len - 3, .end = h.len }, groups[1].?);
+        try expect.equal(Regex.Span{ .start = h.len - 3, .end = h.len }, groups[1].?);
         // A span short of the end holds no match; anchored, the match starts at the span's start.
-        try testing.expectEqual(null, (try re.find(&cache, .{ .haystack = h, .span = .{ .start = 0, .end = h.len - 1 } })));
-        try testing.expectEqual(null, (try re.find(&cache, .{ .haystack = h, .span = .{ .start = h.len - 4, .end = h.len }, .anchored = true })));
-        try testing.expectEqual(Regex.Span{ .start = h.len - 2, .end = h.len }, (try re.find(&cache, .{ .haystack = h, .span = .{ .start = h.len - 2, .end = h.len }, .anchored = true })).?);
+        try expect.equal(null, (try re.find(&cache, .{ .haystack = h, .span = .{ .start = 0, .end = h.len - 1 } })));
+        try expect.equal(null, (try re.find(&cache, .{ .haystack = h, .span = .{ .start = h.len - 4, .end = h.len }, .anchored = true })));
+        try expect.equal(Regex.Span{ .start = h.len - 2, .end = h.len }, (try re.find(&cache, .{ .haystack = h, .span = .{ .start = h.len - 2, .end = h.len }, .anchored = true })).?);
     }
-    try testing.expectEqual(work[0], work[1]);
+    try expect.equal(work[0], work[1]);
     var cache = try re.cache(gpa);
     defer cache.deinit();
     try testing.expect((try re.isMatch(&cache, "x end")) and !(try re.isMatch(&cache, "end ")));
@@ -675,8 +676,8 @@ test "a pattern whose every match ends at the haystack's end is read back from t
     defer wide.deinit();
     var wide_cache = try wide.cache(gpa);
     defer wide_cache.deinit();
-    try testing.expectEqual(Regex.Span{ .start = 2, .end = 5 }, (try wide.find(&wide_cache, .of("\u{e9}foo"))).?);
-    try testing.expectEqual(.lazy_dfa_fell_back, wide_cache.last);
+    try expect.equal(Regex.Span{ .start = 2, .end = 5 }, (try wide.find(&wide_cache, .of("\u{e9}foo"))).?);
+    try expect.equal(.lazy_dfa_fell_back, wide_cache.last);
 }
 
 test "captures are the backtracker's over the match alone where the lazy DFAs found it" {
@@ -692,14 +693,14 @@ test "captures are the backtracker's over the match alone where the lazy DFAs fo
         const h = try std.mem.concat(arena.allocator(), u8, &.{ try repeatText(arena.allocator(), "x", n), "abcd" });
         var groups: [3]?Regex.Span = undefined;
         try testing.expect(try re.captures(&cache, .of(h), &groups));
-        try testing.expectEqual(.reverse_dfa, cache.last_start);
-        try testing.expectEqual(.backtrack, cache.last_slots);
-        try testing.expectEqualSlices(?Regex.Span, &.{ .{ .start = n, .end = n + 4 }, .{ .start = n, .end = n + 1 }, .{ .start = n + 1, .end = n + 4 } }, &groups);
-        try testing.expectEqual(0, cache.pike.visited);
+        try expect.equal(.reverse_dfa, cache.last_start);
+        try expect.equal(.backtrack, cache.last_slots);
+        try expect.equalSlices(?Regex.Span, &.{ .{ .start = n, .end = n + 4 }, .{ .start = n, .end = n + 1 }, .{ .start = n + 1, .end = n + 4 } }, &groups);
+        try expect.equal(0, cache.pike.visited);
         work[i] = cache.back.?.explored;
     }
     // The backtracker reads the match, not what comes before it.
-    try testing.expectEqual(work[0], work[1]);
+    try expect.equal(work[0], work[1]);
 }
 
 // The bounded backtracker.
@@ -720,7 +721,7 @@ test "the bounded backtracker explores each state and position once, and leaves 
         var h: [200]u8 = undefined;
         @memset(&h, fill);
         var slots: [4]?usize = undefined;
-        try testing.expectEqual(null, try bounded.search(&re.nfa, &cache.back.?, .of(&h), &slots));
+        try expect.equal(null, try bounded.search(&re.nfa, &cache.back.?, .of(&h), &slots));
         try testing.expect(cache.back.?.explored <= re.backtracker.?.threads * (h.len + 1));
     }
     // A span longer than the bits hold is the PikeVM's; one that fits, the backtracker's.
@@ -734,11 +735,11 @@ test "the bounded backtracker explores each state and position once, and leaves 
     var groups: [2]?Regex.Span = undefined;
     const short = try repeatText(a.allocator(), "a", 4);
     try testing.expect(try re.captures(&cache, .of(short), &groups));
-    try testing.expectEqual(.backtrack, cache.last_slots);
+    try expect.equal(.backtrack, cache.last_slots);
     const long = try repeatText(a.allocator(), "a", longest + 1);
     try testing.expect(try re.captures(&cache, .of(long), &groups));
-    try testing.expectEqual(.pikevm, cache.last_slots);
-    try testing.expectEqual(Regex.Span{ .start = long.len - 1, .end = long.len }, groups[1].?);
+    try expect.equal(.pikevm, cache.last_slots);
+    try expect.equal(Regex.Span{ .start = long.len - 1, .end = long.len }, groups[1].?);
     // `(a|ab)*` waits on two alternatives per a: past the stack, the PikeVM answers.
     var deep = try Regex.compile(gpa, .init("(a|ab)*"), .{ .limits = .{ .backtrack = .literal("4KiB") } });
     defer deep.deinit();
@@ -746,8 +747,8 @@ test "the bounded backtracker explores each state and position once, and leaves 
     defer deep_cache.deinit();
     const run = try repeatText(a.allocator(), "a", @min(deep.backtracker.?.longest().?, 1000));
     try testing.expect(try deep.captures(&deep_cache, .of(run), &groups));
-    try testing.expectEqual(.backtrack_fell_back, deep_cache.last_slots);
-    try testing.expectEqual(Regex.Span{ .start = run.len - 1, .end = run.len }, groups[1].?);
+    try expect.equal(.backtrack_fell_back, deep_cache.last_slots);
+    try expect.equal(Regex.Span{ .start = run.len - 1, .end = run.len }, groups[1].?);
 }
 
 // The one-pass DFA.
@@ -770,14 +771,14 @@ test "a one-pass pattern's captures follow one path; a pattern where a byte lead
         var re = try compiled(case.pattern, case.syntax);
         defer re.deinit();
         errdefer std.debug.print("/{s}/\n", .{case.pattern});
-        try testing.expectEqual(case.onepass, re.engines().onepass);
+        try expect.equal(case.onepass, re.engines().onepass);
     }
     // Leftmost-first: greedy, the b is taken over the match; lazy, the match wins.
     for ([_]struct { pattern: []const u8, end: usize }{ .{ .pattern = "ab?", .end = 2 }, .{ .pattern = "ab??", .end = 1 } }) |case| {
         var re = try compiled(case.pattern, .{});
         defer re.deinit();
         var slots: [2]?usize = undefined;
-        try testing.expectEqual(case.end, onepass.search(&re.onepass.?, .of("ab"), &slots).?);
+        try expect.equal(case.end, onepass.search(&re.onepass.?, .of("ab"), &slots).?);
     }
     // Through the public engine: the lazy DFAs find the match, the one-pass DFA its groups.
     var re = try compiled("(\\w+)-(\\d+)", .{});
@@ -786,8 +787,8 @@ test "a one-pass pattern's captures follow one path; a pattern where a byte lead
     defer cache.deinit();
     var groups: [3]?Regex.Span = undefined;
     try testing.expect(try re.captures(&cache, .of("id: abc-123!"), &groups));
-    try testing.expectEqual(.onepass, cache.last_slots);
-    try testing.expectEqualSlices(?Regex.Span, &.{ .{ .start = 4, .end = 11 }, .{ .start = 4, .end = 7 }, .{ .start = 8, .end = 11 } }, &groups);
+    try expect.equal(.onepass, cache.last_slots);
+    try expect.equalSlices(?Regex.Span, &.{ .{ .start = 4, .end = 11 }, .{ .start = 4, .end = 7 }, .{ .start = 8, .end = 11 } }, &groups);
 }
 
 // The prefilters.
@@ -831,7 +832,7 @@ fn anyPrefilter(_: void, case: *shakedown.Case) !void {
             break :scan;
         },
     };
-    try testing.expectEqual(want, p.find(h, start, end));
+    try expect.equal(want, p.find(h, start, end));
     reached_prefilter[@backingInt(p)] += 1;
 }
 
@@ -859,14 +860,14 @@ test "a prefilter skips what cannot start a match, the literal strategy answers 
     try testing.expect(re.engines().prefilter);
     var cache = try re.cache(gpa);
     defer cache.deinit();
-    try testing.expectEqual(Regex.Span{ .start = h.len - 8, .end = h.len }, (try re.find(&cache, .of(h))).?);
-    try testing.expectEqual(.lazy_dfa, cache.last);
+    try expect.equal(Regex.Span{ .start = h.len - 8, .end = h.len }, (try re.find(&cache, .of(h))).?);
+    try expect.equal(.lazy_dfa, cache.last);
     try testing.expect(cache.lazy.?.candidates >= 1 and cache.lazy.?.skipped >= h.len - 8 - 64);
     var off = try Regex.compile(gpa, .init("needle\\d+"), .{ .prefilter = false });
     defer off.deinit();
     var off_cache = try off.cache(gpa);
     defer off_cache.deinit();
-    try testing.expectEqual((try re.find(&cache, .of(h))), (try off.find(&off_cache, .of(h))));
+    try expect.equal((try re.find(&cache, .of(h))), (try off.find(&off_cache, .of(h))));
     try testing.expect(cache.lazy.?.visited * 10 < off_cache.lazy.?.visited);
     // A literal, and single bytes: the prefilter alone, the leftmost one's.
     for ([_]struct { pattern: []const u8, haystack: []const u8, want: ?Regex.Span }{
@@ -880,9 +881,9 @@ test "a prefilter skips what cannot start a match, the literal strategy answers 
         var lit_cache = try lit.cache(gpa);
         defer lit_cache.deinit();
         const Strategy = @import("strategy.zig").Strategy;
-        try testing.expectEqual(Strategy.literal, lit.strategy);
-        try testing.expectEqual(case.want, (try lit.find(&lit_cache, .of(case.haystack))));
-        try testing.expectEqual(case.want != null, (try lit.isMatch(&lit_cache, case.haystack)));
+        try expect.equal(Strategy.literal, lit.strategy);
+        try expect.equal(case.want, (try lit.find(&lit_cache, .of(case.haystack))));
+        try expect.equal(case.want != null, (try lit.isMatch(&lit_cache, case.haystack)));
     }
     // Many literals: Aho-Corasick finds where one starts.
     var many = try compiled("(?:apple|banana|cherry|damson|elder)\\d", .{});
@@ -891,7 +892,7 @@ test "a prefilter skips what cannot start a match, the literal strategy answers 
     var many_cache = try many.cache(gpa);
     defer many_cache.deinit();
     const fruit = try std.mem.concat(a, u8, &.{ try repeatText(a, "a quiet line of text. ", 500), "cherry7" });
-    try testing.expectEqual(Regex.Span{ .start = fruit.len - 7, .end = fruit.len }, (try many.find(&many_cache, .of(fruit))).?);
+    try expect.equal(Regex.Span{ .start = fruit.len - 7, .end = fruit.len }, (try many.find(&many_cache, .of(fruit))).?);
     try testing.expect(many_cache.lazy.?.skipped >= fruit.len - 7 - 64);
     // `\x00y` over zeros: a candidate at every byte, so after sixteen it is set aside.
     var zeros = try compiled("(?-u:\\x00)y", .{});
@@ -900,7 +901,7 @@ test "a prefilter skips what cannot start a match, the literal strategy answers 
     defer zeros_cache.deinit();
     const z = try a.alloc(u8, 4096);
     @memset(z, 0);
-    try testing.expectEqual(null, (try zeros.find(&zeros_cache, .of(z))));
+    try expect.equal(null, (try zeros.find(&zeros_cache, .of(z))));
     try testing.expect(zeros_cache.lazy.?.candidates <= 16);
 }
 
@@ -926,9 +927,9 @@ test "the reverse suffix strategy leads only where the suffix's order is the mat
         var cache = try re.cache(gpa);
         defer cache.deinit();
         errdefer std.debug.print("/{s}/ on {s}\n", .{ case.pattern, case.haystack });
-        try testing.expectEqual(case.strategy, re.strategy);
-        try testing.expectEqual(case.want, (try re.find(&cache, .of(case.haystack))));
-        if (case.strategy == .reverse_suffix and case.want != null) try testing.expectEqual(.reverse_suffix, cache.last);
+        try expect.equal(case.strategy, re.strategy);
+        try expect.equal(case.want, (try re.find(&cache, .of(case.haystack))));
+        if (case.strategy == .reverse_suffix and case.want != null) try expect.equal(.reverse_suffix, cache.last);
     }
     // Reading back from one occurrence after another never reads a byte twice: where it would,
     // the core strategy answers.
@@ -936,11 +937,11 @@ test "the reverse suffix strategy leads only where the suffix's order is the mat
     defer re.deinit();
     var cache = try re.cache(gpa);
     defer cache.deinit();
-    try testing.expectEqual(Regex.Span{ .start = 0, .end = 7 }, (try re.find(&cache, .of("1234XYZ"))).?);
+    try expect.equal(Regex.Span{ .start = 0, .end = 7 }, (try re.find(&cache, .of("1234XYZ"))).?);
     var arena: std.heap.ArenaAllocator = .init(gpa);
     defer arena.deinit();
     const digits = try std.mem.concat(arena.allocator(), u8, &.{ try repeatText(arena.allocator(), "1", 2000), "XYZXYZ" });
-    try testing.expectEqual(Regex.Span{ .start = 0, .end = 2003 }, (try re.find(&cache, .of(digits))).?);
+    try expect.equal(Regex.Span{ .start = 0, .end = 2003 }, (try re.find(&cache, .of(digits))).?);
 }
 
 fn anySuffixed(_: void, case: *shakedown.Case) !void {
@@ -971,7 +972,7 @@ fn anySuffixed(_: void, case: *shakedown.Case) !void {
     defer alone_cache.deinit();
     const lo = shakedown.gen.intRange(s, usize, 0, h.items.len);
     const input: Regex.Input = .{ .haystack = h.items, .span = .{ .start = lo, .end = h.items.len } };
-    try testing.expectEqual((try alone.find(&alone_cache, input)), (try re.find(&cache, input)));
+    try expect.equal((try alone.find(&alone_cache, input)), (try re.find(&cache, input)));
     if (re.strategy == .reverse_suffix) suffixed.taken += 1 else suffixed.refused += 1;
 }
 
@@ -1003,9 +1004,9 @@ test "the reverse inner strategy leads only where the inner literals' order is t
         var cache = try re.cache(gpa);
         defer cache.deinit();
         errdefer std.debug.print("/{s}/ on {s}\n", .{ case.pattern, case.haystack });
-        try testing.expectEqual(case.strategy, re.strategy);
-        try testing.expectEqual(case.want, (try re.find(&cache, .of(case.haystack))));
-        if (case.strategy == .reverse_inner and case.want != null) try testing.expectEqual(.reverse_inner, cache.last);
+        try expect.equal(case.strategy, re.strategy);
+        try expect.equal(case.want, (try re.find(&cache, .of(case.haystack))));
+        if (case.strategy == .reverse_inner and case.want != null) try expect.equal(.reverse_inner, cache.last);
     }
 }
 
@@ -1036,7 +1037,7 @@ fn anyInner(_: void, case: *shakedown.Case) !void {
     defer alone_cache.deinit();
     const lo = shakedown.gen.intRange(s, usize, 0, h.items.len);
     const input: Regex.Input = .{ .haystack = h.items, .span = .{ .start = lo, .end = h.items.len } };
-    try testing.expectEqual((try alone.find(&alone_cache, input)), (try re.find(&cache, input)));
+    try expect.equal((try alone.find(&alone_cache, input)), (try re.find(&cache, input)));
     if (re.strategy == .reverse_inner) inner_reached.taken += 1 else inner_reached.refused += 1;
 }
 
@@ -1081,11 +1082,11 @@ fn anyBytes(_: void, case: *shakedown.Case) !void {
     defer cache.deinit();
     var alone_cache = try alone.cache(case.gpa);
     defer alone_cache.deinit();
-    try testing.expectEqual((try alone.find(&alone_cache, .of(haystack))), (try re.find(&cache, .of(haystack))));
-    try testing.expectEqual((try alone.isMatch(&alone_cache, haystack)), (try re.isMatch(&cache, haystack)));
+    try expect.equal((try alone.find(&alone_cache, .of(haystack))), (try re.find(&cache, .of(haystack))));
+    try expect.equal((try alone.isMatch(&alone_cache, haystack)), (try re.isMatch(&cache, haystack)));
     const groups = try a.alloc(?Regex.Span, re.captureCount());
     const alone_groups = try a.alloc(?Regex.Span, re.captureCount());
-    try testing.expectEqual((try alone.captures(&alone_cache, .of(haystack), alone_groups)), (try re.captures(&cache, .of(haystack), groups)));
+    try expect.equal((try alone.captures(&alone_cache, .of(haystack), alone_groups)), (try re.captures(&cache, .of(haystack), groups)));
     var it = re.findAll(&cache, haystack);
     var count: usize = 0;
     while (try it.next()) |_| count += 1;
@@ -1112,14 +1113,14 @@ test "Teddy runs on the widest kernel this CPU has, says which, and finds what a
     // only when the target guarantees it, so the SSSE3 kernel runs.
     std.debug.print("spectra: Teddy kernel on this CPU: {s}\n", .{if (kernel) |k| @tagName(k) else "none"});
     if (comptime builtin.target.cpu.arch == .x86_64 and ladar.available(.x86_avx2)) {
-        if (ladar.has(.x86_avx2)) try testing.expectEqual(prefilter.Kernel.x86_avx2, kernel.?);
+        if (ladar.has(.x86_avx2)) try expect.equal(prefilter.Kernel.x86_avx2, kernel.?);
     }
     // The "Teddy on AVX2" job's build: it exists to show the AVX2 kernel ran, so any other
     // CPU or build fails it by name, never passing on SSSE3.
     if (@import("teddy_job").require_avx2) {
         if (comptime builtin.target.cpu.arch != .x86_64 or !ladar.available(.x86_avx2)) return error.Avx2KernelNotBuilt;
         if (!ladar.has(.x86_avx2)) return error.CpuHasNoAvx2;
-        try testing.expectEqual(prefilter.Kernel.x86_avx2, kernel.?);
+        try expect.equal(prefilter.Kernel.x86_avx2, kernel.?);
     }
     const k = kernel orelse return;
     var state: std.heap.ArenaAllocator = .init(gpa);
@@ -1146,7 +1147,7 @@ test "Teddy runs on the widest kernel this CPU has, says which, and finds what a
     var it = re.findAll(&c, hay.items);
     var pit = plain.findAll(&pc, hay.items);
     var n: usize = 0;
-    while (try pit.next()) |want| : (n += 1) try testing.expectEqual(want, (try it.next()).?);
-    try testing.expectEqual(null, try it.next());
+    while (try pit.next()) |want| : (n += 1) try expect.equal(want, (try it.next()).?);
+    try expect.equal(null, try it.next());
     try testing.expect(n > 100);
 }

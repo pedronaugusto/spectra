@@ -15,6 +15,7 @@ const compile_mod = @import("compile.zig");
 const utf8 = @import("utf8.zig");
 const backtrack = @import("../testing/backtrack.zig");
 const testing = std.testing;
+const expect = @import("shakedown").expect;
 
 const ecma: Syntax = .{ .dialect = .ecmascript };
 
@@ -165,14 +166,14 @@ test "each fragment's shape: alternatives in order, a lazy repetition preferring
 test "a group's number and name, and the looks the automaton asks" {
     var c = try compiled("(?<first>a)(b)(?<third>c)\\b", .{});
     defer c.deinit();
-    try testing.expectEqual(@as(u32, 4), c.nfa.groups);
-    try testing.expectEqual(@as(u32, 8), c.nfa.slots());
+    try expect.equal(@as(u32, 4), c.nfa.groups);
+    try expect.equal(@as(u32, 8), c.nfa.slots());
     try testing.expect(c.nfa.names[0] == null);
     try testing.expectEqualStrings("first", c.nfa.names[1].?);
     try testing.expect(c.nfa.names[2] == null);
     try testing.expectEqualStrings("third", c.nfa.names[3].?);
     try testing.expect(c.nfa.looks.contains(.word_unicode));
-    try testing.expectEqual(@as(usize, 1), c.nfa.looks.count());
+    try expect.equal(@as(usize, 1), c.nfa.looks.count());
 }
 
 /// The leftmost-first match and its groups' spans, read by the test backtracker.
@@ -199,15 +200,15 @@ fn expectSearch(case: Case) !void {
     defer testing.allocator.free(slots);
     const found = try search(testing.allocator, &c.nfa, case.haystack, slots);
     errdefer std.debug.print("/{s}/ on \"{s}\": {any}\n", .{ case.pattern, case.haystack, slots });
-    try testing.expectEqual(case.spans.len > 0, found);
+    try expect.equal(case.spans.len > 0, found);
     if (!found) return;
-    try testing.expectEqual(case.spans.len, c.nfa.groups);
+    try expect.equal(case.spans.len, c.nfa.groups);
     for (case.spans, 0..) |span, g| {
         if (span) |s| {
-            try testing.expectEqual(@as(?usize, s[0]), slots[2 * g]);
-            try testing.expectEqual(@as(?usize, s[1]), slots[2 * g + 1]);
+            try expect.equal(@as(?usize, s[0]), slots[2 * g]);
+            try expect.equal(@as(?usize, s[1]), slots[2 * g + 1]);
         } else {
-            try testing.expectEqual(@as(?usize, null), slots[2 * g]);
+            try expect.equal(@as(?usize, null), slots[2 * g]);
         }
     }
 }
@@ -265,9 +266,9 @@ test "lookahead is refused by name until the derivative engine runs it" {
     defer state.deinit();
     const hir = try hirOf(state.allocator(), "a(?=b)", ecma);
     var d: parse_mod.Diagnostic = .{};
-    try testing.expectError(error.Unsupported, compile_mod.compile(testing.allocator, &hir, .{ .span = .{ .start = 0, .end = 6 } }, &d));
-    try testing.expectEqual(parse_mod.Reason.unsupported_lookaround, d.reason);
-    try testing.expectEqual(@as(u32, 6), d.span.end);
+    try expect.failure(error.Unsupported, compile_mod.compile(testing.allocator, &hir, .{ .span = .{ .start = 0, .end = 6 } }, &d));
+    try expect.equal(parse_mod.Reason.unsupported_lookaround, d.reason);
+    try expect.equal(@as(u32, 6), d.span.end);
 }
 
 // UTF-8 classes.
@@ -297,18 +298,18 @@ test "a range's UTF-8 sequences, as regex-syntax splits them" {
         &.{ r(0xed, 0xed), r(0x80, 0x9f), r(0x80, 0xbf) },
         &.{ r(0xee, 0xef), r(0x80, 0xbf), r(0x80, 0xbf) },
     };
-    try testing.expectEqual(want.len, bmp.len);
-    for (want, bmp) |w, got| try testing.expectEqualSlices(utf8.Range, w, got);
+    try expect.equal(want.len, bmp.len);
+    for (want, bmp) |w, got| try expect.equalSlices(utf8.Range, w, got);
     // One code point is one sequence of its own bytes; surrogates alone are none.
     for ([_]u21{ 0, 0x7f, 0x80, 0x7ff, 0x800, 0xd7ff, 0xe000, 0xffff, 0x10000, 0x10ffff }) |cp| {
         const seqs = try sequencesOf(a, cp, cp);
-        try testing.expectEqual(@as(usize, 1), seqs.len);
+        try expect.equal(@as(usize, 1), seqs.len);
         var buf: [4]u8 = undefined;
         const n = try std.unicode.utf8Encode(cp, &buf);
-        try testing.expectEqual(n, seqs[0].len);
-        for (seqs[0], buf[0..n]) |range, byte| try testing.expectEqual(r(byte, byte), range);
+        try expect.equal(n, seqs[0].len);
+        for (seqs[0], buf[0..n]) |range, byte| try expect.equal(r(byte, byte), range);
     }
-    try testing.expectEqual(@as(usize, 0), (try sequencesOf(a, 0xd800, 0xdfff)).len);
+    try expect.equal(@as(usize, 0), (try sequencesOf(a, 0xd800, 0xdfff)).len);
 }
 
 fn sequenceTakes(seq: []const utf8.Range, bytes: []const u8) bool {
@@ -332,7 +333,7 @@ fn anyRange(_: void, case: *shakedown.Case) !void {
     for (seqs) |seq| {
         var lo: [4]u8 = undefined;
         for (seq, 0..) |range, i| lo[i] = range.lo;
-        if (prev_len > 0) try testing.expectEqual(std.math.Order.lt, std.mem.order(u8, prev[0..prev_len], lo[0..seq.len]));
+        if (prev_len > 0) try expect.equal(std.math.Order.lt, std.mem.order(u8, prev[0..prev_len], lo[0..seq.len]));
         prev = lo;
         prev_len = seq.len;
     }
@@ -347,7 +348,7 @@ fn anyRange(_: void, case: *shakedown.Case) !void {
         for (seqs) |seq| {
             if (sequenceTakes(seq, buf[0..n])) takers += 1;
         }
-        try testing.expectEqual(@as(usize, @intFromBool(cp >= x and cp <= y)), takers);
+        try expect.equal(@as(usize, @intFromBool(cp >= x and cp <= y)), takers);
     }
 }
 
@@ -437,21 +438,21 @@ test "the automaton of any scalar refuses every byte string that is not UTF-8" {
     var buf: [4]u8 = undefined;
     for (0..256) |x| {
         buf[0] = @intCast(x);
-        try testing.expectEqual(x < 0x80, classTakes(&c.nfa, buf[0..1]));
+        try expect.equal(x < 0x80, classTakes(&c.nfa, buf[0..1]));
     }
     for (0..0x10000) |x| {
         buf[0] = @intCast(x >> 8);
         buf[1] = @intCast(x & 0xff);
-        try testing.expectEqual(valid(buf[0..2]), classTakes(&c.nfa, buf[0..2]));
+        try expect.equal(valid(buf[0..2]), classTakes(&c.nfa, buf[0..2]));
     }
     for (0xe0..0xf0) |b0| for (0..0x10000) |x| {
         buf = .{ @intCast(b0), @intCast(x >> 8), @intCast(x & 0xff), 0 };
-        try testing.expectEqual(valid(buf[0..3]), classTakes(&c.nfa, buf[0..3]));
+        try expect.equal(valid(buf[0..3]), classTakes(&c.nfa, buf[0..3]));
     };
     const edges = [_]u8{ 0x7f, 0x80, 0x8f, 0x90, 0xbf, 0xc0 };
     for (0xf0..0xf8) |b0| for (edges) |b1| for (edges) |b2| for (edges) |b3| {
         buf = .{ @intCast(b0), b1, b2, b3 };
-        try testing.expectEqual(valid(&buf), classTakes(&c.nfa, &buf));
+        try expect.equal(valid(&buf), classTakes(&c.nfa, &buf));
     };
 }
 
@@ -478,25 +479,25 @@ fn charge(pattern: []const u8, limits: Limits) !struct { spent: usize, memory: u
 
 test "the automaton is charged before it is allocated, a repetition's copies among it" {
     const one = try charge("\\pL", .{});
-    try testing.expectEqual(@as(?anyerror, null), one.refused);
+    try expect.equal(@as(?anyerror, null), one.refused);
     // What is charged stays within a small factor of what is kept: lists grow by doubling and
     // a builder's state is larger than the automaton's (measured: 6 times, 80 KB for 13 KB).
     try testing.expect(one.spent <= 8 * one.memory + 64 * 1024);
     const ten = try charge("\\pL{10}", .{});
-    try testing.expectEqual(@as(?anyerror, null), ten.refused);
+    try expect.equal(@as(?anyerror, null), ten.refused);
     try testing.expect(ten.memory >= 10 * (one.memory - 1024));
     try testing.expect(ten.spent <= 8 * ten.memory + 64 * 1024);
 
     // A thousand times a thousand copies of a class is refused once its charge passes the limit.
     const nested = try charge("(?:\\pL{1000}){1000}", .{});
-    try testing.expectEqual(@as(?anyerror, error.TooLarge), nested.refused);
-    try testing.expectEqual(parse_mod.Reason.nfa_too_large, nested.reason);
+    try expect.equal(@as(?anyerror, error.TooLarge), nested.refused);
+    try expect.equal(parse_mod.Reason.nfa_too_large, nested.reason);
     try testing.expect(nested.spent <= (Limits{}).nfa.raw());
 
     const small = try charge("\\pL", .{ .nfa = .literal("1KiB") });
-    try testing.expectEqual(@as(?anyerror, error.TooLarge), small.refused);
+    try expect.equal(@as(?anyerror, error.TooLarge), small.refused);
     const literals = try charge("a{1000}{1000}", .{});
-    try testing.expectEqual(@as(?anyerror, error.TooLarge), literals.refused);
+    try expect.equal(@as(?anyerror, error.TooLarge), literals.refused);
 }
 
 // Any pattern.
@@ -586,8 +587,8 @@ fn expectWellFormed(nfa: *const Nfa) !void {
         .fail => {},
         .match => matches += 1,
     };
-    try testing.expectEqual(@as(usize, 1), matches);
-    try testing.expectEqual(loops > 0, nfa.loop_checks);
+    try expect.equal(@as(usize, 1), matches);
+    try expect.equal(loops > 0, nfa.loop_checks);
 }
 
 test "fuzz: any pattern that translates compiles to a well-formed automaton or is refused by name" {
@@ -779,7 +780,7 @@ test "reversed, a UTF-8 class takes the encoding of each of its code points back
                 b.* = edgy[k % edgy.len];
                 k /= edgy.len;
             }
-            try testing.expectEqual(classTakes(&fwd.nfa, bytes[0..n]), try reverseTakes(testing.allocator, &c.nfa, bytes[0..n]));
+            try expect.equal(classTakes(&fwd.nfa, bytes[0..n]), try reverseTakes(testing.allocator, &c.nfa, bytes[0..n]));
         }
     }
 }

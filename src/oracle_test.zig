@@ -14,6 +14,7 @@ const oracle = @import("oracle.zig");
 const spec = @import("testing/ecma.zig");
 const grammar = @import("testing/grammar.zig");
 const testing = std.testing;
+const expect = @import("shakedown").expect;
 const fuzzing = @import("builtin").fuzz;
 const gpa = testing.allocator;
 
@@ -71,13 +72,13 @@ test "a lookaround read the way of the scan that queries it is streamed; the oth
     // 0 ahead (top: stored), 1 ahead in an ahead (streamed), 2 behind in an ahead (stored),
     // 3 behind (top: stored), 4 behind in a behind (streamed), 5 ahead in a behind (stored).
     const want = [_]bool{ true, false, true, true, false, true };
-    for (p.rows, want) |r, stored| try testing.expectEqual(stored, r.slot != null);
-    try testing.expectEqual(4, p.stored);
+    for (p.rows, want) |r, stored| try expect.equal(stored, r.slot != null);
+    try expect.equal(4, p.stored);
     // With a forward main scan, the top lookbehind streams there too.
     var forward = try oracle.plan(gpa, &hir, .{ .layout = .{ .main = .forward } }, null);
     defer forward.deinit(gpa);
-    try testing.expectEqual(null, forward.rows[3].slot);
-    try testing.expectEqual(3, forward.stored);
+    try expect.equal(null, forward.rows[3].slot);
+    try expect.equal(3, forward.stored);
 }
 
 test "rows are refused before a byte is read where they would pass the store" {
@@ -89,11 +90,11 @@ test "rows are refused before a byte is read where they would pass the store" {
     // Two rows of one word each: 64 positions, a haystack of 63 bytes.
     var c = try oracle.Cache.init(gpa, &p, null, 2 * @sizeOf(usize));
     defer c.deinit(gpa);
-    try testing.expectEqual(@as(?usize, @bitSizeOf(usize) - 1), c.longest(&p));
+    try expect.equal(@as(?usize, @bitSizeOf(usize) - 1), c.longest(&p));
     const long: [@bitSizeOf(usize) - 1]u8 = @splat('a');
     try oracle.fill(&p, &c, &long);
     const longer: [@bitSizeOf(usize)]u8 = @splat('a');
-    try testing.expectError(error.HaystackTooLong, oracle.fill(&p, &c, &longer));
+    try expect.failure(error.HaystackTooLong, oracle.fill(&p, &c, &longer));
 }
 
 var reached: struct { patterns: usize = 0, rows: usize = 0, ahead: usize = 0, behind: usize = 0, nested: usize = 0, streamed: usize = 0, held: usize = 0, budget: usize = 0 } = .{};

@@ -7,6 +7,7 @@ const parse_mod = @import("parse.zig");
 const Syntax = @import("../Syntax.zig");
 const Limits = @import("../Limits.zig");
 const testing = std.testing;
+const expect = @import("shakedown").expect;
 
 fn parse(arena: std.mem.Allocator, pattern: []const u8, syntax: Syntax, limits: Limits, diagnostic: ?*parse_mod.Diagnostic) parse_mod.Error!Ast {
     return parse_mod.parse(arena, .init(pattern), syntax, limits, diagnostic);
@@ -182,15 +183,15 @@ test "every refusal names its reason and points at its span" {
     for (cases) |case| {
         var d: parse_mod.Diagnostic = .{};
         const result = parse(a, case[0], .{}, .{}, &d);
-        testing.expectError(error.Invalid, result) catch |err| {
+        expect.failure(error.Invalid, result) catch |err| {
             std.debug.print("pattern {s}: expected Invalid\n", .{case[0]});
             return err;
         };
-        testing.expectEqual(case[1], d.reason) catch |err| {
+        expect.equal(case[1], d.reason) catch |err| {
             std.debug.print("pattern {s}: reason {t}\n", .{ case[0], d.reason });
             return err;
         };
-        testing.expectEqual(case[2], d.span.start) catch |err| {
+        expect.equal(case[2], d.span.start) catch |err| {
             std.debug.print("pattern {s}: span {d}..{d}\n", .{ case[0], d.span.start, d.span.end });
             return err;
         };
@@ -203,14 +204,14 @@ test "the limits refuse a long pattern, deep nesting and a large count before an
     const a = arena_state.allocator();
     var d: parse_mod.Diagnostic = .{};
     const limits: Limits = .{ .pattern = .fromRaw(8), .nesting = .literal(3), .repetition = .literal(10) };
-    try testing.expectError(error.TooLarge, parse(a, "aaaaaaaaa", .{}, limits, &d));
-    try testing.expectEqual(parse_mod.Reason.pattern_too_long, d.reason);
-    try testing.expectError(error.TooLarge, parse(a, "((((a))))", .{}, .{ .nesting = .literal(3) }, &d));
-    try testing.expectEqual(parse_mod.Reason.nesting_too_deep, d.reason);
-    try testing.expectError(error.TooLarge, parse(a, "[[[[a]]]]", .{}, .{ .nesting = .literal(3) }, &d));
-    try testing.expectEqual(parse_mod.Reason.nesting_too_deep, d.reason);
-    try testing.expectError(error.TooLarge, parse(a, "a{11}", .{}, .{ .repetition = .literal(10) }, &d));
-    try testing.expectEqual(parse_mod.Reason.repetition_count_too_large, d.reason);
+    try expect.failure(error.TooLarge, parse(a, "aaaaaaaaa", .{}, limits, &d));
+    try expect.equal(parse_mod.Reason.pattern_too_long, d.reason);
+    try expect.failure(error.TooLarge, parse(a, "((((a))))", .{}, .{ .nesting = .literal(3) }, &d));
+    try expect.equal(parse_mod.Reason.nesting_too_deep, d.reason);
+    try expect.failure(error.TooLarge, parse(a, "[[[[a]]]]", .{}, .{ .nesting = .literal(3) }, &d));
+    try expect.equal(parse_mod.Reason.nesting_too_deep, d.reason);
+    try expect.failure(error.TooLarge, parse(a, "a{11}", .{}, .{ .repetition = .literal(10) }, &d));
+    try expect.equal(parse_mod.Reason.repetition_count_too_large, d.reason);
     // 250 deep is the default's edge, and parses.
     const deep = try a.alloc(u8, 250 * 2 + 1);
     @memset(deep[0..250], '(');

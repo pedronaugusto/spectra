@@ -15,6 +15,7 @@ const ecma = @import("testing/ecma.zig");
 const grammar = @import("testing/grammar.zig");
 const Reused = @import("testing/Reused.zig");
 const testing = std.testing;
+const expect = @import("shakedown").expect;
 
 const Case = struct {
     pattern: []const u8,
@@ -257,7 +258,7 @@ test "V8's verdicts, through the ECMAScript dialect" {
     // Counted, so a change in either direction shows. The engine says what ECMA-262's matcher
     // says on every case, and differs from V8 only where V8 reads code units. The cases with
     // lookaround (curated, zod's among them, and random) agree like the rest.
-    try testing.expectEqual(Tally{
+    try expect.equal(Tally{
         .cases = 14596,
         .agree = 14532,
         .refused_code_unit_split = 60,
@@ -330,9 +331,9 @@ fn anyOracle(_: void, case: *shakedown.Case) !void {
     };
     const groups = try a.alloc(?Regex.Span, re.captureCount());
     const found = (try re.captures(&cache, .of(haystack.items), groups));
-    try testing.expectEqual(said != null, found);
+    try expect.equal(said != null, found);
     if (said) |want| for (want, groups) |w, g| {
-        try testing.expectEqual(w == null, g == null);
+        try expect.equal(w == null, g == null);
         if (w) |x| try testing.expect(x.start == g.?.start and x.end == g.?.end);
     };
 }

@@ -13,6 +13,7 @@ const Syntax = @import("Syntax.zig");
 const backtrack = @import("testing/backtrack.zig");
 const Reused = @import("testing/Reused.zig");
 const testing = std.testing;
+const expect = @import("shakedown").expect;
 const gpa = testing.allocator;
 
 const cases = [_]struct { []const u8, []const u8 }{
@@ -299,19 +300,19 @@ fn check(compiled: *Reused, pattern: []const u8, syntax: Syntax, text: []const u
         const want = try backtrack.search(gpa, &re.nfa, text, .{ .start = sp[0], .end = sp[1] }, anchored, slots);
         tally.searches += 1;
         const found = try re.captures(&c, input, groups);
-        try testing.expectEqual(want != null, found);
-        try testing.expectEqual(found, try alone.captures(&ac, input, alone_groups));
+        try expect.equal(want != null, found);
+        try expect.equal(found, try alone.captures(&ac, input, alone_groups));
         if (want) |end| {
             tally.matched += 1;
-            try testing.expectEqual(end, groups[0].?.end);
+            try expect.equal(end, groups[0].?.end);
             for (groups, 0..) |g, i| {
-                try testing.expectEqual(slots[2 * i], if (g) |x| x.start else null);
-                try testing.expectEqual(slots[2 * i + 1], if (g) |x| x.end else null);
+                try expect.equal(slots[2 * i], if (g) |x| x.start else null);
+                try expect.equal(slots[2 * i + 1], if (g) |x| x.end else null);
             }
-            try testing.expectEqualSlices(?Regex.Span, groups, alone_groups);
+            try expect.equalSlices(?Regex.Span, groups, alone_groups);
         }
-        try testing.expectEqual(want, if (try re.find(&c, input)) |m| m.end else null);
-        if (sp[0] == 0 and sp[1] == text.len and !anchored) try testing.expectEqual(want != null, try re.isMatch(&c, text));
+        try expect.equal(want, if (try re.find(&c, input)) |m| m.end else null);
+        if (sp[0] == 0 and sp[1] == text.len and !anchored) try expect.equal(want != null, try re.isMatch(&c, text));
     };
 }
 
@@ -331,5 +332,5 @@ test "RE2's search tests, through the Rust dialect, against the test backtracker
     // 237 patterns in three modes. The 60 refusals are what Rust's syntax refuses too, each as
     // Invalid: `\C` (any byte), RE2's octal escapes (`\01`, `\141`, ...), and Unicode classes in
     // bytes mode. Every search of the rest agrees with the test backtracker.
-    try testing.expectEqual(Tally{ .patterns = 237, .compiled = 651, .invalid = 60, .unsupported = 0, .searches = 3906, .matched = 1651 }, tally);
+    try expect.equal(Tally{ .patterns = 237, .compiled = 651, .invalid = 60, .unsupported = 0, .searches = 3906, .matched = 1651 }, tally);
 }

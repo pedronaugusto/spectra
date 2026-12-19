@@ -5,6 +5,7 @@ const shakedown = @import("shakedown");
 const xenoglyph = @import("xenoglyph");
 const ranges = @import("ranges.zig");
 const testing = std.testing;
+const expect = @import("shakedown").expect;
 const CodePoints = ranges.CodePoints;
 const Bytes = ranges.Bytes;
 
@@ -30,10 +31,10 @@ fn randomBytes(gpa: std.mem.Allocator, case: *shakedown.Case, model: *[256]bool)
 
 fn expectModel(s: *const Bytes, model: *const [256]bool) !void {
     try expectCanonical(Bytes, s);
-    for (model, 0..) |want, v| try testing.expectEqual(want, s.contains(@intCast(v)));
+    for (model, 0..) |want, v| try expect.equal(want, s.contains(@intCast(v)));
     var n: u32 = 0;
     for (model) |want| n += @intFromBool(want);
-    try testing.expectEqual(n, s.count());
+    try expect.equal(n, s.count());
 }
 
 fn operations(_: void, case: *shakedown.Case) !void {
@@ -72,15 +73,15 @@ test "a code point set spans U+0000 to U+10FFFF, and negating twice gives it bac
     const gpa = testing.allocator;
     var s = try CodePoints.fromRanges(gpa, &.{ .{ 'a', 'z' }, .{ 0x10ffff, 0x10ffff }, .{ 'b', 'c' }, .{ 0, 0 } });
     defer s.deinit(gpa);
-    try testing.expectEqualSlices(CodePoints.Range, &.{ .{ 0, 0 }, .{ 'a', 'z' }, .{ 0x10ffff, 0x10ffff } }, s.items());
+    try expect.equalSlices(CodePoints.Range, &.{ .{ 0, 0 }, .{ 'a', 'z' }, .{ 0x10ffff, 0x10ffff } }, s.items());
     try s.negate(gpa);
-    try testing.expectEqualSlices(CodePoints.Range, &.{ .{ 1, 'a' - 1 }, .{ 'z' + 1, 0x10fffe } }, s.items());
+    try expect.equalSlices(CodePoints.Range, &.{ .{ 1, 'a' - 1 }, .{ 'z' + 1, 0x10fffe } }, s.items());
     try s.negate(gpa);
-    try testing.expectEqualSlices(CodePoints.Range, &.{ .{ 0, 0 }, .{ 'a', 'z' }, .{ 0x10ffff, 0x10ffff } }, s.items());
+    try expect.equalSlices(CodePoints.Range, &.{ .{ 0, 0 }, .{ 'a', 'z' }, .{ 0x10ffff, 0x10ffff } }, s.items());
     var empty: CodePoints = .{};
     defer empty.deinit(gpa);
     try empty.negate(gpa);
-    try testing.expectEqualSlices(CodePoints.Range, &.{.{ 0, 0x10ffff }}, empty.items());
+    try expect.equalSlices(CodePoints.Range, &.{.{ 0, 0x10ffff }}, empty.items());
 }
 
 fn closed(gpa: std.mem.Allocator, set: []const CodePoints.Range, folding: ranges.Folding) !CodePoints {
@@ -94,7 +95,7 @@ fn closed(gpa: std.mem.Allocator, set: []const CodePoints.Range, folding: ranges
 fn expectClosure(set: []const CodePoints.Range, folding: ranges.Folding, want: []const CodePoints.Range) !void {
     var s = try closed(testing.allocator, set, folding);
     defer s.deinit(testing.allocator);
-    try testing.expectEqualSlices(CodePoints.Range, want, s.items());
+    try expect.equalSlices(CodePoints.Range, want, s.items());
 }
 
 test "closing under case: simple folding, ASCII's, and ECMA-262's uppercase without u" {
@@ -116,9 +117,9 @@ test "closing under case: simple folding, ASCII's, and ECMA-262's uppercase with
     try expectClosure(&.{.{ 0xdf, 0xdf }}, .ecma_uppercase, &.{.{ 0xdf, 0xdf }});
     try expectClosure(&.{.{ 0x10400, 0x10400 }}, .ecma_uppercase, &.{.{ 0x10400, 0x10400 }});
     // U+1F80's uppercase is two code points, so it is its own.
-    try testing.expectEqual(@as(u21, 0x1f80), ranges.ecmaCanonicalize(0x1f80));
-    try testing.expectEqual(@as(u21, 'K'), ranges.ecmaCanonicalize('k'));
-    try testing.expectEqual(@as(u21, 0x17f), ranges.ecmaCanonicalize(0x17f));
+    try expect.equal(@as(u21, 0x1f80), ranges.ecmaCanonicalize(0x1f80));
+    try expect.equal(@as(u21, 'K'), ranges.ecmaCanonicalize('k'));
+    try expect.equal(@as(u21, 0x17f), ranges.ecmaCanonicalize(0x17f));
 }
 
 test "a byte set closes under ASCII's case whatever the folding" {
@@ -126,7 +127,7 @@ test "a byte set closes under ASCII's case whatever the folding" {
     var s = try Bytes.fromRanges(gpa, &.{ .{ 'x', 'z' }, .{ 0xe0, 0xe0 } });
     defer s.deinit(gpa);
     try s.closeUnderCase(gpa, .simple);
-    try testing.expectEqualSlices(Bytes.Range, &.{ .{ 'X', 'Z' }, .{ 'x', 'z' }, .{ 0xe0, 0xe0 } }, s.items());
+    try expect.equalSlices(Bytes.Range, &.{ .{ 'X', 'Z' }, .{ 'x', 'z' }, .{ 0xe0, 0xe0 } }, s.items());
 }
 
 test "closing the whole code space under case leaves it whole, and closing is idempotent" {
@@ -134,7 +135,7 @@ test "closing the whole code space under case leaves it whole, and closing is id
     inline for (.{ ranges.Folding.simple, .ecma_uppercase, .ascii }) |folding| {
         var all = try closed(gpa, &.{.{ 0, 0x10ffff }}, folding);
         defer all.deinit(gpa);
-        try testing.expectEqualSlices(CodePoints.Range, &.{.{ 0, 0x10ffff }}, all.items());
+        try expect.equalSlices(CodePoints.Range, &.{.{ 0, 0x10ffff }}, all.items());
         var letters = try closed(gpa, &.{ .{ 'a', 'z' }, .{ 0x370, 0x3ff }, .{ 0x10400, 0x1044f } }, folding);
         defer letters.deinit(gpa);
         var again = try letters.clone(gpa);
@@ -151,9 +152,9 @@ fn foldsOne(_: void, case: *shakedown.Case) !void {
     defer s.deinit(case.gpa);
     const orbit = xenoglyph.case.simpleFoldOrbit(cp);
     if (orbit.len == 0) {
-        try testing.expectEqualSlices(CodePoints.Range, &.{.{ cp, cp }}, s.items());
+        try expect.equalSlices(CodePoints.Range, &.{.{ cp, cp }}, s.items());
     } else {
-        try testing.expectEqual(@as(u32, @intCast(orbit.len)), s.count());
+        try expect.equal(@as(u32, @intCast(orbit.len)), s.count());
         for (orbit) |member| try testing.expect(s.contains(member));
     }
 }

@@ -18,6 +18,7 @@ const Regex = @import("Regex.zig");
 const Syntax = @import("Syntax.zig");
 const ecmascript = @import("syntax/ecma.zig");
 const testing = std.testing;
+const expect = @import("shakedown").expect;
 const gpa = testing.allocator;
 
 const Expect = union(enum) {
@@ -301,10 +302,10 @@ fn text(haystack: []const u8, span: ?Regex.Span) ?[]const u8 {
 }
 
 fn expectTexts(want: []const ?[]const u8, haystack: []const u8, got: []const ?Regex.Span) !void {
-    try testing.expectEqual(want.len, got.len);
+    try expect.equal(want.len, got.len);
     for (want, got) |w, sp| {
         const t = text(haystack, sp);
-        try testing.expectEqual(w == null, t == null);
+        try expect.equal(w == null, t == null);
         if (w) |x| try testing.expectEqualStrings(x, t.?);
     }
 }
@@ -319,14 +320,14 @@ fn run(case: Case, tally: *Tally) !void {
     switch (case.expect) {
         .invalid => {
             try testing.expect(!valid);
-            try testing.expectError(error.Invalid, compiled);
+            try expect.failure(error.Invalid, compiled);
             tally.invalid += 1;
             return;
         },
         .backreference => {
             try testing.expect(valid);
-            try testing.expectError(error.Unsupported, compiled);
-            try testing.expectEqual(.unsupported_backreference, d.reason);
+            try expect.failure(error.Unsupported, compiled);
+            try expect.equal(.unsupported_backreference, d.reason);
             tally.refused_backreference += 1;
             return;
         },
@@ -344,18 +345,18 @@ fn run(case: Case, tally: *Tally) !void {
         .groups => |want| {
             try testing.expect(try r.captures(&c, .of(h), groups));
             try expectTexts(want.texts, h, groups);
-            if (want.at) |at| try testing.expectEqual(at, groups[0].?.start);
+            if (want.at) |at| try expect.equal(at, groups[0].?.start);
             try testing.expect(try r.isMatch(&c, h));
         },
         .none => {
             try testing.expect(!try r.captures(&c, .of(h), groups));
             try testing.expect(!try r.isMatch(&c, h));
         },
-        .any => |want| try testing.expectEqual(want, try r.isMatch(&c, h)),
+        .any => |want| try expect.equal(want, try r.isMatch(&c, h)),
         .matches => |want| {
             var it = r.findAll(&c, h);
             for (want) |w| try testing.expectEqualStrings(w, text(h, try it.next()).?);
-            try testing.expectEqual(null, try it.next());
+            try expect.equal(null, try it.next());
         },
         .execs => |want| {
             var it = r.findAll(&c, h);
@@ -369,7 +370,7 @@ fn run(case: Case, tally: *Tally) !void {
             const index = r.captureIndex(want.name).?;
             try testing.expectEqualStrings(want.text, text(h, groups[index]).?);
         },
-        .names => |want| for (want, 1..) |name, i| try testing.expectEqual(@as(?u32, @intCast(i)), r.captureIndex(name)),
+        .names => |want| for (want, 1..) |name, i| try expect.equal(@as(?u32, @intCast(i)), r.captureIndex(name)),
         .invalid, .backreference => unreachable,
     }
     tally.searched += 1;
@@ -386,5 +387,5 @@ test "test262's lookaround cases, transcribed: each file's expected answers" {
     }
     errdefer std.debug.print("{any}\n", .{tally});
     // Every one of the 52 files; a backreference refused by name, an early error invalid.
-    try testing.expectEqual(Tally{ .cases = cases.len, .searched = 128, .refused_backreference = 27, .invalid = 36, .files = 52 }, tally);
+    try expect.equal(Tally{ .cases = cases.len, .searched = 128, .refused_backreference = 27, .invalid = 36, .files = 52 }, tally);
 }

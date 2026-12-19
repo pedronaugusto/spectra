@@ -8,6 +8,7 @@ const parse_mod = @import("parse.zig");
 const ecma = @import("ecma.zig");
 const Syntax = @import("../Syntax.zig");
 const testing = std.testing;
+const expect = @import("shakedown").expect;
 
 fn validate(pattern: []const u8, flags: []const u8, diagnostic: ?*parse_mod.Diagnostic) !bool {
     return ecma.validate(testing.allocator, .init(pattern), flags, .{}, diagnostic);
@@ -352,7 +353,7 @@ test "every case is valid or not as ECMA-262 has it" {
             wrong += 1;
         }
     }
-    try testing.expectEqual(@as(usize, 0), wrong);
+    try expect.equal(@as(usize, 0), wrong);
 }
 
 fn syntaxOf(flags: []const u8) Syntax {
@@ -463,7 +464,7 @@ test "the dialect's forms read to their shapes" {
     var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena_state.deinit();
     const a = arena_state.allocator();
-    const expect = struct {
+    const readsAs = struct {
         fn f(arena: std.mem.Allocator, pattern: []const u8, flags: []const u8, want: []const u8) !void {
             const got = try shape(arena, pattern, flags);
             if (!std.mem.eql(u8, got, want)) {
@@ -472,25 +473,25 @@ test "the dialect's forms read to their shapes" {
             }
         }
     }.f;
-    try expect(a, "(?=a)(?!b)(?<=c)(?<!d)", "", "<(ahead:61) (ahead!:62) (behind:63) (behind!:64)>");
-    try expect(a, "(?<n>a)\\k<n>\\1", "u", "<(#1 n:61) \\k<n> \\1>");
-    try expect(a, "(?<\\u0061b>.)\\k<ab>", "", "<(#1 ab:.) \\k<ab>>");
-    try expect(a, "(?i-s:a)", "", "(?1-4:61)");
+    try readsAs(a, "(?=a)(?!b)(?<=c)(?<!d)", "", "<(ahead:61) (ahead!:62) (behind:63) (behind!:64)>");
+    try readsAs(a, "(?<n>a)\\k<n>\\1", "u", "<(#1 n:61) \\k<n> \\1>");
+    try readsAs(a, "(?<\\u0061b>.)\\k<ab>", "", "<(#1 ab:.) \\k<ab>>");
+    try readsAs(a, "(?i-s:a)", "", "(?1-4:61)");
     // Annex B: past the groups, octal; `\8` itself; `]` and `{` themselves; `\c` alone a backslash.
-    try expect(a, "(a)\\2\\8]{\\c", "", "<(#1:61) 2 38 5d 7b 5c 63>");
-    try expect(a, "\\u{41}", "", "75{41,41}");
-    try expect(a, "\\u{41}", "u", "41");
-    try expect(a, "\\ud83d\\ude00", "u", "1f600");
-    try expect(a, "\\ud83d\\ude00", "", "<d83d de00>");
+    try readsAs(a, "(a)\\2\\8]{\\c", "", "<(#1:61) 2 38 5d 7b 5c 63>");
+    try readsAs(a, "\\u{41}", "", "75{41,41}");
+    try readsAs(a, "\\u{41}", "u", "41");
+    try readsAs(a, "\\ud83d\\ude00", "u", "1f600");
+    try readsAs(a, "\\ud83d\\ude00", "", "<d83d de00>");
     // Without `u`, a code point past U+FFFF is two code units, and a quantifier takes the second.
-    try expect(a, "\u{1F600}+", "", "<d83d de00{1,}>");
-    try expect(a, "\u{1F600}+", "u", "1f600{1,}");
-    try expect(a, "[\u{1F600}]", "", "[d83d de00]");
-    try expect(a, "[a-\u{1F600}]", "", "[61-d83d de00]");
-    try expect(a, "[\\d-z]", "", "[\\digit 2d 7a]");
-    try expect(a, "[]", "", "[]");
-    try expect(a, "[^]", "u", "[^]");
-    try expect(a, "(?=a)*", "", "(ahead:61){0,}");
+    try readsAs(a, "\u{1F600}+", "", "<d83d de00{1,}>");
+    try readsAs(a, "\u{1F600}+", "u", "1f600{1,}");
+    try readsAs(a, "[\u{1F600}]", "", "[d83d de00]");
+    try readsAs(a, "[a-\u{1F600}]", "", "[61-d83d de00]");
+    try readsAs(a, "[\\d-z]", "", "[\\digit 2d 7a]");
+    try readsAs(a, "[]", "", "[]");
+    try readsAs(a, "[^]", "u", "[^]");
+    try readsAs(a, "(?=a)*", "", "(ahead:61){0,}");
 }
 
 test "validating takes a count of any size; compiling holds it to the limit" {
@@ -555,11 +556,11 @@ test "every refusal names its reason and points at its span" {
     for (refusals) |case| {
         var d: parse_mod.Diagnostic = .{};
         try testing.expect(!try validate(case[0], case[1], &d));
-        testing.expectEqual(case[2], d.reason) catch |err| {
+        expect.equal(case[2], d.reason) catch |err| {
             std.debug.print("/{s}/{s}\n", .{ case[0], case[1] });
             return err;
         };
-        testing.expectEqual(Ast.Span{ .start = case[3], .end = case[4] }, d.span) catch |err| {
+        expect.equal(Ast.Span{ .start = case[3], .end = case[4] }, d.span) catch |err| {
             std.debug.print("/{s}/{s}\n", .{ case[0], case[1] });
             return err;
         };
@@ -571,28 +572,28 @@ test "validate's flags are RegExp's: dgimsuvy, each once, not u with v" {
     try testing.expect(try validate("a", "dgimsuy", null));
     try testing.expect(try validate("a", "v", null));
     try testing.expect(!try validate("a", "uv", &d));
-    try testing.expectEqual(parse_mod.Reason.regexp_flag_invalid, d.reason);
-    try testing.expectEqual(Ast.Span{ .start = 1, .end = 2 }, d.span);
+    try expect.equal(parse_mod.Reason.regexp_flag_invalid, d.reason);
+    try expect.equal(Ast.Span{ .start = 1, .end = 2 }, d.span);
     try testing.expect(!try validate("a", "gg", &d));
-    try testing.expectEqual(Ast.Span{ .start = 1, .end = 2 }, d.span);
+    try expect.equal(Ast.Span{ .start = 1, .end = 2 }, d.span);
     try testing.expect(!try validate("a", "x", &d));
-    try testing.expectEqual(Ast.Span{ .start = 0, .end = 1 }, d.span);
+    try expect.equal(Ast.Span{ .start = 0, .end = 1 }, d.span);
 }
 
 test "the limits: a long pattern or deep nesting is too large, not invalid; a count only when compiling" {
     var d: parse_mod.Diagnostic = .{};
-    try testing.expectError(error.TooLarge, ecma.validate(testing.allocator, .init("aaaaaaaaa"), "", .{ .pattern = .fromRaw(8) }, &d));
-    try testing.expectEqual(parse_mod.Reason.pattern_too_long, d.reason);
-    try testing.expectError(error.TooLarge, ecma.validate(testing.allocator, .init("((((a))))"), "", .{ .nesting = .literal(3) }, &d));
-    try testing.expectError(error.TooLarge, ecma.validate(testing.allocator, .init("[[[[a]]]]"), "v", .{ .nesting = .literal(3) }, &d));
+    try expect.failure(error.TooLarge, ecma.validate(testing.allocator, .init("aaaaaaaaa"), "", .{ .pattern = .fromRaw(8) }, &d));
+    try expect.equal(parse_mod.Reason.pattern_too_long, d.reason);
+    try expect.failure(error.TooLarge, ecma.validate(testing.allocator, .init("((((a))))"), "", .{ .nesting = .literal(3) }, &d));
+    try expect.failure(error.TooLarge, ecma.validate(testing.allocator, .init("[[[[a]]]]"), "v", .{ .nesting = .literal(3) }, &d));
     try testing.expect(try ecma.validate(testing.allocator, .init("a{1001}"), "", .{}, null));
     var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena_state.deinit();
-    try testing.expectError(error.TooLarge, parse_mod.parse(arena_state.allocator(), .init("a{1001}"), syntaxOf(""), .{}, &d));
-    try testing.expectEqual(parse_mod.Reason.repetition_count_too_large, d.reason);
-    try testing.expectError(error.Invalid, parse_mod.parse(arena_state.allocator(), .init("a"), .{ .dialect = .ecmascript, .ignore_whitespace = true }, .{}, &d));
-    try testing.expectEqual(parse_mod.Reason.syntax_not_in_dialect, d.reason);
-    try testing.expectError(error.Invalid, parse_mod.parse(arena_state.allocator(), .init("a"), .{ .unicode_sets = true }, .{}, &d));
+    try expect.failure(error.TooLarge, parse_mod.parse(arena_state.allocator(), .init("a{1001}"), syntaxOf(""), .{}, &d));
+    try expect.equal(parse_mod.Reason.repetition_count_too_large, d.reason);
+    try expect.failure(error.Invalid, parse_mod.parse(arena_state.allocator(), .init("a"), .{ .dialect = .ecmascript, .ignore_whitespace = true }, .{}, &d));
+    try expect.equal(parse_mod.Reason.syntax_not_in_dialect, d.reason);
+    try expect.failure(error.Invalid, parse_mod.parse(arena_state.allocator(), .init("a"), .{ .unicode_sets = true }, .{}, &d));
 }
 
 const alphabet = "ab()[]{}|*+?^$.\\-&!:<>=,0123456789dDsSwWpPbBkqcxuLn_ ";
@@ -622,7 +623,7 @@ fn anyPattern(_: void, case: *shakedown.Case) !void {
         for (ast.nodes) |node| try testing.expect(node.span.start <= node.span.end and node.span.end <= pattern.len);
     } else |err| switch (err) {
         error.Invalid => try testing.expect(!valid),
-        error.TooLarge => try testing.expectEqual(parse_mod.Reason.repetition_count_too_large, d.reason),
+        error.TooLarge => try expect.equal(parse_mod.Reason.repetition_count_too_large, d.reason),
         error.OutOfMemory => return err,
     }
 }

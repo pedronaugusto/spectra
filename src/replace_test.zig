@@ -5,6 +5,7 @@ const std = @import("std");
 const Regex = @import("Regex.zig");
 const Syntax = @import("Syntax.zig");
 const testing = std.testing;
+const expect = @import("shakedown").expect;
 const gpa = testing.allocator;
 
 const ecma: Syntax = .{ .dialect = .ecmascript };
@@ -94,7 +95,7 @@ test "the literal and call forms, and the limit: null all, 0 none, n the first n
     var groups: [1]?Regex.Span = undefined;
     var out: std.Io.Writer.Allocating = .init(gpa);
     defer out.deinit();
-    try testing.expectEqual(2, try re.replace(&c, &out.writer, "a-a-a", .{ .literal = "x" }, &groups, 2));
+    try expect.equal(2, try re.replace(&c, &out.writer, "a-a-a", .{ .literal = "x" }, &groups, 2));
 }
 
 fn pieces(pattern: []const u8, syntax: Syntax, haystack: []const u8, limit: ?usize) ![]?[]const u8 {
@@ -115,9 +116,9 @@ fn expectPieces(want: []const ?[]const u8, pattern: []const u8, syntax: Syntax, 
     const got = try pieces(pattern, syntax, haystack, limit);
     defer gpa.free(got);
     errdefer std.debug.print("/{s}/ on {s}: {any}\n", .{ pattern, haystack, got });
-    try testing.expectEqual(want.len, got.len);
+    try expect.equal(want.len, got.len);
     for (want, got) |w, g| {
-        try testing.expectEqual(w == null, g == null);
+        try expect.equal(w == null, g == null);
         if (w) |x| try testing.expectEqualStrings(x, g.?);
     }
 }

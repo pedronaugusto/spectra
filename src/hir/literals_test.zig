@@ -2,6 +2,7 @@
 //! translation, prefixes and suffixes; then what is spectra's own, and the work it does.
 const std = @import("std");
 const testing = std.testing;
+const expect = @import("shakedown").expect;
 const parse_mod = @import("../syntax/parse.zig");
 const Ast = @import("../syntax/Ast.zig");
 const Syntax = @import("../Syntax.zig");
@@ -240,8 +241,8 @@ test "common prefixes and suffixes" {
     const seq = try Seq.exactOf(a, &.{ "foobar", "foozbar", "fobar" });
     try testing.expectEqualStrings("fo", seq.longestCommonPrefix().?);
     try testing.expectEqualStrings("bar", seq.longestCommonSuffix().?);
-    try testing.expectEqual(null, Seq.infinite.longestCommonPrefix());
-    try testing.expectEqual(null, Seq.empty.longestCommonSuffix());
+    try expect.equal(null, Seq.infinite.longestCommonPrefix());
+    try expect.equal(null, Seq.empty.longestCommonSuffix());
 }
 
 /// An allocator that counts the bytes asked of it.

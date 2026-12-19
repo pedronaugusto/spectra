@@ -8,6 +8,7 @@ const Syntax = @import("Syntax.zig");
 const grammar = @import("testing/grammar.zig");
 const Reused = @import("testing/Reused.zig");
 const testing = std.testing;
+const expect = @import("shakedown").expect;
 const fuzzing = @import("builtin").fuzz;
 const gpa = testing.allocator;
 
@@ -21,32 +22,32 @@ test "a set says which patterns match, whether any does, and the leftmost-first 
     const patterns = untrusted(&.{ "a+", "b", "(?i)C", "z" });
     var set = try Set.compile(gpa, &patterns, .{});
     defer set.deinit();
-    try testing.expectEqual(4, set.len());
+    try expect.equal(4, set.len());
     var cache = try set.cache(gpa);
     defer cache.deinit();
     var out = try set.patterns(gpa);
     defer out.deinit();
 
     try testing.expect(try set.matches(&cache, .of("xbaac"), &out));
-    try testing.expectEqual(3, out.count());
+    try expect.equal(3, out.count());
     try testing.expect(out.contains(@fromBackingInt(0)) and out.contains(@fromBackingInt(1)) and out.contains(@fromBackingInt(2)));
     try testing.expect(!out.contains(@fromBackingInt(3)));
-    try testing.expectEqual(0, out.first().?.raw());
-    try testing.expectEqual(2, out.last().?.raw());
+    try expect.equal(0, out.first().?.raw());
+    try expect.equal(2, out.last().?.raw());
     var it = out.iterator();
     var seen: usize = 0;
     while (it.next()) |p| : (seen += 1) try testing.expect(p.raw() < 3);
-    try testing.expectEqual(3, seen);
+    try expect.equal(3, seen);
 
     try testing.expect(try set.isMatch(&cache, .of("xbaac")));
     try testing.expect(!try set.isMatch(&cache, .of("xyw")));
     try testing.expect(!try set.matches(&cache, .of("xyw"), &out));
-    try testing.expectEqual(0, out.count());
+    try expect.equal(0, out.count());
 
     // Leftmost first: "b" at 1 comes before "a+" at 2, whatever their order in the set.
     const m = (try set.first(&cache, .of("xbaac"))).?;
-    try testing.expectEqual(Set.Span{ .start = 1, .end = 2 }, m.span);
-    try testing.expectEqual(1, set.pattern(m).raw());
+    try expect.equal(Set.Span{ .start = 1, .end = 2 }, m.span);
+    try expect.equal(1, set.pattern(m).raw());
     // At one start, the earlier pattern is preferred, as in an alternation.
     const both = untrusted(&.{ "ab", "a" });
     var pair = try Set.compile(gpa, &both, .{});
@@ -54,8 +55,8 @@ test "a set says which patterns match, whether any does, and the leftmost-first 
     var pair_cache = try pair.cache(gpa);
     defer pair_cache.deinit();
     const ab = (try pair.first(&pair_cache, .of("ab"))).?;
-    try testing.expectEqual(0, pair.pattern(ab).raw());
-    try testing.expectEqual(Set.Span{ .start = 0, .end = 2 }, ab.span);
+    try expect.equal(0, pair.pattern(ab).raw());
+    try expect.equal(Set.Span{ .start = 0, .end = 2 }, ab.span);
 }
 
 test "a whole search counts only a match that covers the span" {
@@ -70,31 +71,31 @@ test "a whole search counts only a match that covers the span" {
     try testing.expect(try set.matches(&cache, whole, &out));
     // "a|ab" covers "ab" by its second branch, though leftmost-first prefers the first.
     try testing.expect(!out.contains(@fromBackingInt(0)) and out.contains(@fromBackingInt(1)) and out.contains(@fromBackingInt(2)) and !out.contains(@fromBackingInt(3)));
-    try testing.expectEqual(Set.Cache.Path.lazy_dfa, cache.last);
+    try expect.equal(Set.Cache.Path.lazy_dfa, cache.last);
     const m = (try set.first(&cache, whole)).?;
-    try testing.expectEqual(1, set.pattern(m).raw());
-    try testing.expectEqual(Set.Span{ .start = 0, .end = 2 }, m.span);
+    try expect.equal(1, set.pattern(m).raw());
+    try expect.equal(Set.Span{ .start = 0, .end = 2 }, m.span);
     // Regex's whole search agrees.
     var re = try Regex.compile(gpa, .init("a|ab"), .{});
     defer re.deinit();
     var rc = try re.cache(gpa);
     defer rc.deinit();
-    try testing.expectEqual(Regex.Span{ .start = 0, .end = 2 }, (try re.find(&rc, whole)).?);
-    try testing.expectEqual(Regex.Cache.Path.whole, rc.last);
-    try testing.expectEqual(null, try re.find(&rc, .{ .haystack = "abc", .span = .{ .start = 0, .end = 3 }, .whole = true }));
+    try expect.equal(Regex.Span{ .start = 0, .end = 2 }, (try re.find(&rc, whole)).?);
+    try expect.equal(Regex.Cache.Path.whole, rc.last);
+    try expect.equal(null, try re.find(&rc, .{ .haystack = "abc", .span = .{ .start = 0, .end = 3 }, .whole = true }));
 }
 
 test "a refused pattern is named by its index, and a set too large names none" {
     var diagnostic: Regex.Diagnostic = .{};
     const patterns = untrusted(&.{ "a", "(b", "c" });
-    try testing.expectError(error.Invalid, Set.compile(gpa, &patterns, .{ .diagnostic = &diagnostic }));
-    try testing.expectEqual(1, diagnostic.pattern.?);
-    try testing.expectEqual(.unclosed_group, diagnostic.reason);
+    try expect.failure(error.Invalid, Set.compile(gpa, &patterns, .{ .diagnostic = &diagnostic }));
+    try expect.equal(1, diagnostic.pattern.?);
+    try expect.equal(.unclosed_group, diagnostic.reason);
 
     var big: Regex.Diagnostic = .{};
     const many = untrusted(&.{ "\\pL{100}", "\\pL{100}" });
-    try testing.expectError(error.TooLarge, Set.compile(gpa, &many, .{ .diagnostic = &big, .limits = .{ .nfa = .literal("64KiB") } }));
-    try testing.expectEqual(null, big.pattern);
+    try expect.failure(error.TooLarge, Set.compile(gpa, &many, .{ .diagnostic = &big, .limits = .{ .nfa = .literal("64KiB") } }));
+    try expect.equal(null, big.pattern);
 }
 
 // Random sets against each pattern alone and against their alternation.
@@ -147,12 +148,12 @@ fn sameOnEveryPath(a: std.mem.Allocator, ra: std.mem.Allocator, patterns: []cons
         try testing.expect(out.bits.eql(want_whole.bits));
         const m = try set.first(&cache, .of(haystack));
         countPath(cache.last);
-        try testing.expectEqual(want_first == null, m == null);
+        try expect.equal(want_first == null, m == null);
         if (m) |got| {
-            try testing.expectEqual(want_first.?.span, got.span);
-            try testing.expectEqual(first_index.?, set.pattern(got).raw());
+            try expect.equal(want_first.?.span, got.span);
+            try expect.equal(first_index.?, set.pattern(got).raw());
         }
-        try testing.expectEqual(want.count() > 0, try set.isMatch(&cache, .of(haystack)));
+        try expect.equal(want.count() > 0, try set.isMatch(&cache, .of(haystack)));
         countPath(cache.last);
         _ = try set.matches(&cache, .of(long.items), &out);
         countPath(cache.last);
@@ -197,7 +198,7 @@ fn anySet(compiled: *Reused, case: *shakedown.Case) !void {
     countPath(cache.last);
     _ = try set.matches(&cache, whole, &whole_out);
     countPath(cache.last);
-    try testing.expectEqual(any, try set.isMatch(&cache, .of(haystack)));
+    try expect.equal(any, try set.isMatch(&cache, .of(haystack)));
     const set_first = try set.first(&cache, .of(haystack));
     countPath(cache.last);
     try sameOnEveryPath(a, ra, patterns, syntax, haystack, &out, &whole_out, set_first, if (set_first) |m| set.pattern(m).raw() else null);
@@ -214,9 +215,9 @@ fn anySet(compiled: *Reused, case: *shakedown.Case) !void {
         var rc = try re.cache(ra);
         defer rc.deinit();
         const pattern: Set.Pattern = @fromBackingInt(@as(u32, @intCast(i)));
-        try testing.expectEqual(try re.isMatch(&rc, haystack), out.contains(pattern));
+        try expect.equal(try re.isMatch(&rc, haystack), out.contains(pattern));
         const covers = (try re.find(&rc, whole)) != null;
-        try testing.expectEqual(covers, whole_out.contains(pattern));
+        try expect.equal(covers, whole_out.contains(pattern));
         if (covers) reached.wholes += 1;
         top[i] = group;
         group += re.captureCount();
@@ -238,14 +239,14 @@ fn anySet(compiled: *Reused, case: *shakedown.Case) !void {
     const groups = try a.alloc(?Regex.Span, re.captureCount());
     const found = try set.first(&cache, .of(haystack));
     if (!try re.captures(&rc, .of(haystack), groups)) {
-        try testing.expectEqual(null, found);
+        try expect.equal(null, found);
         return;
     }
     const m = found.?;
-    try testing.expectEqual(groups[0].?, m.span);
+    try expect.equal(groups[0].?, m.span);
     const index = set.pattern(m).raw();
     try testing.expect(groups[top[index]] != null);
-    for (top[0..index]) |g| try testing.expectEqual(null, groups[g]);
+    for (top[0..index]) |g| try expect.equal(null, groups[g]);
     reached.firsts += 1;
 }
 

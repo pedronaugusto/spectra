@@ -8,6 +8,7 @@ const Regex = @import("Regex.zig");
 const Set = @import("Set.zig");
 const Automaton = @import("Automaton.zig");
 const testing = std.testing;
+const expect = @import("shakedown").expect;
 const gpa = testing.allocator;
 
 /// Globs, as sweep would translate them: `*` is `[^/]*`, `**/` is `(?:.*/)?`, a trailing `/**`
@@ -108,11 +109,11 @@ test "sweep's five set queries are a few calls each on spectra's sets and steppi
     // any, first, last, all.
     try testing.expect(try q.any("main.zig"));
     try testing.expect(!try q.any("lib/main.zig"));
-    try testing.expectEqual(@as(?u32, 0), try q.first("test_set.zig"));
-    try testing.expectEqual(@as(?u32, 2), try q.last("test_set.zig"));
-    try testing.expectEqualSlices(u32, &.{ 1, 2 }, try q.all(a, "src/x/test_a.zig"));
-    try testing.expectEqual(@as(?u32, null), try q.first("docs/a/b/index.md"));
-    try testing.expectEqual(@as(?u32, 3), try q.first("docs/guide/index.md"));
+    try expect.equal(@as(?u32, 0), try q.first("test_set.zig"));
+    try expect.equal(@as(?u32, 2), try q.last("test_set.zig"));
+    try expect.equalSlices(u32, &.{ 1, 2 }, try q.all(a, "src/x/test_a.zig"));
+    try expect.equal(@as(?u32, null), try q.first("docs/a/b/index.md"));
+    try expect.equal(@as(?u32, 3), try q.first("docs/guide/index.md"));
 
     // leadsTo.
     try testing.expect(q.leadsTo(""));
@@ -137,16 +138,16 @@ test "sweep's five set queries are a few calls each on spectra's sets and steppi
     try testing.expect(n.leadsTo("") and n.leadsTo("src") and n.leadsTo("src/deep/er") and n.leadsTo("docs") and n.leadsTo("docs/guide"));
     try testing.expect(!n.leadsTo("lib") and !n.leadsTo("docs/guide/deeper") and !n.leadsTo("sr"));
     const pruned = try n.ancestors(a, "lib/x/y");
-    try testing.expectEqual(Queries.Step{ .end = 3, .last = null, .leads = false }, pruned[0]);
+    try expect.equal(Queries.Step{ .end = 3, .last = null, .leads = false }, pruned[0]);
 
     // ancestors: the last entry at each prefix, and whether something lies below it.
     const steps = try q.ancestors(a, "src/build/test_x.zig");
-    try testing.expectEqual(3, steps.len);
-    try testing.expectEqual(Queries.Step{ .end = 3, .last = null, .leads = true }, steps[0]);
-    try testing.expectEqual(Queries.Step{ .end = 9, .last = 1, .leads = true }, steps[1]);
-    try testing.expectEqual(Queries.Step{ .end = 20, .last = 2, .leads = true }, steps[2]);
+    try expect.equal(3, steps.len);
+    try expect.equal(Queries.Step{ .end = 3, .last = null, .leads = true }, steps[0]);
+    try expect.equal(Queries.Step{ .end = 9, .last = 1, .leads = true }, steps[1]);
+    try expect.equal(Queries.Step{ .end = 20, .last = 2, .leads = true }, steps[2]);
     const at_root = try q.ancestors(a, "build");
-    try testing.expectEqual(Queries.Step{ .end = 5, .last = 4, .leads = true }, at_root[0]);
+    try expect.equal(Queries.Step{ .end = 5, .last = 4, .leads = true }, at_root[0]);
 
     // Every prefix of every subject, against each pattern searched whole on its own.
     const subjects = [_][]const u8{ "", "build", "src", "src/a.zig", "docs/x/index.md", "a/b/test_c.zig", "docs/x/y/index.md", "main.zig/x" };
@@ -167,8 +168,8 @@ test "sweep's five set queries are a few calls each on spectra's sets and steppi
             for (&alone, &caches, 0..) |*re, *rc, i| {
                 if ((try re.find(rc, Queries.whole(prefix))) != null) want = @intCast(i);
             }
-            try testing.expectEqual(want, step.last);
-            try testing.expectEqual(want, try q.last(prefix));
+            try expect.equal(want, step.last);
+            try expect.equal(want, try q.last(prefix));
         }
     }
 }

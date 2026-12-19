@@ -10,6 +10,7 @@
 //! on what else it holds and on the machine's page size.
 const Charged = @This();
 const std = @import("std");
+const expect = @import("shakedown").expect;
 const Allocator = std.mem.Allocator;
 
 child: Allocator,
@@ -94,5 +95,5 @@ test "a growth costs the same whether the child had room for it or not" {
         for (1..100) |i| try list.append(a, @intCast(i));
         charge.* = buffer.len - c.left;
     }
-    try std.testing.expectEqual(charges[0], charges[1]);
+    try expect.equal(charges[0], charges[1]);
 }

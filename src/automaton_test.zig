@@ -9,6 +9,7 @@ const Automaton = @import("Automaton.zig");
 const Syntax = @import("Syntax.zig");
 const grammar = @import("testing/grammar.zig");
 const testing = std.testing;
+const expect = @import("shakedown").expect;
 const fuzzing = @import("builtin").fuzz;
 const gpa = testing.allocator;
 
@@ -50,7 +51,7 @@ test "a walk asks whether the bytes so far match, keeping the longer alternative
     // A Unicode word boundary reads more than one byte: no automaton.
     var wide = try Regex.compile(gpa, .init("\\bx"), .{});
     defer wide.deinit();
-    try testing.expectEqual(null, wide.automaton());
+    try expect.equal(null, wide.automaton());
 }
 
 test "a set's walk says which patterns match" {
@@ -64,9 +65,9 @@ test "a set's walk says which patterns match" {
     s = try a.step(&c, s, 'a');
     s = try a.step(&c, s, 'b');
     const end = try a.stepEnd(&c, s);
-    try testing.expectEqualSlices(u32, &.{1}, a.patterns(&c, end));
+    try expect.equalSlices(u32, &.{1}, a.patterns(&c, end));
     const at_start = try a.stepEnd(&c, try a.start(&c, .{}));
-    try testing.expectEqualSlices(u32, &.{0}, a.patterns(&c, at_start));
+    try expect.equalSlices(u32, &.{0}, a.patterns(&c, at_start));
 }
 
 // Random walks against whole searches.
@@ -100,7 +101,7 @@ fn anyWalk(_: void, case: *shakedown.Case) !void {
         if (k > 0) st = try auto.step(&c, st, path.items[k - 1]);
         const prefix = path.items[0..k];
         const got = Automaton.isMatch(try auto.stepEnd(&c, st));
-        try testing.expectEqual(try matchesWhole(&re, &rc, prefix), got);
+        try expect.equal(try matchesWhole(&re, &rc, prefix), got);
         walked.prefixes += 1;
         if (got) walked.matched += 1;
         // A dead state: no extension matches.
@@ -270,13 +271,13 @@ test "the recipe for Stale and GaveUp keeps a walker's answers those of an unbou
             var small_walk: Walker = undefined;
             try walkWords(a, &big, 0, words.items, want, &big_walk);
             try walkWords(a, &small, 0, words.items, got, &small_walk);
-            try testing.expectEqualSlices(bool, want, got);
+            try expect.equalSlices(bool, want, got);
             // The unbounded store never needs the recipe.
-            try testing.expectEqual(0, big_walk.stales + big_walk.gave_up);
+            try expect.equal(0, big_walk.stales + big_walk.gave_up);
             // And each answer is the whole search's.
             var rc = try big.cache(gpa);
             defer rc.deinit();
-            for (words.items, want) |word, answer| try testing.expectEqual(try matchesWhole(&big, &rc, word), answer);
+            for (words.items, want) |word, answer| try expect.equal(try matchesWhole(&big, &rc, word), answer);
             stales += small_walk.stales;
             gave_up += small_walk.gave_up + @intFromBool(small_walk.searching);
         }

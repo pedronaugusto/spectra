@@ -19,6 +19,7 @@ const Regex = @import("Regex.zig");
 const Set = @import("Set.zig");
 const Syntax = @import("Syntax.zig");
 const testing = std.testing;
+const expect = @import("shakedown").expect;
 const Value = strand.toml.Value;
 
 const Span = Regex.Span;
@@ -471,9 +472,9 @@ test "regex's own test suite, through the Rust dialect" {
         for (tests) |t| try runOne(&compiled, a, file.name, t, &tally);
     }
     errdefer std.debug.print("{any}\n", .{tally});
-    try testing.expectEqual(@as(usize, 0), tally.failed);
+    try expect.equal(@as(usize, 0), tally.failed);
     // Counted, so a test quietly passed over shows: every one run agrees.
-    try testing.expectEqual(Tally{
+    try expect.equal(Tally{
         .run = 1124,
         .passed = 1124,
         // Sets: overlapping of the all kind as `matches`, leftmost-first as `first` in turn, each

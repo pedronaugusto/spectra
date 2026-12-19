@@ -290,6 +290,7 @@ fn wordChar(cp: u21, folded: bool) bool {
 }
 
 const testing = std.testing;
+const expect = @import("shakedown").expect;
 
 /// The spans `exec` gives `pattern` on `haystack`, flattened: start and end of each group,
 /// `null` for an unset one, in `arena`.
@@ -310,13 +311,13 @@ test "an iteration past the minimum that matches empty fails, as RepeatMatcher's
     defer arena.deinit();
     const a = arena.allocator();
     // V8: /(|a)+/.exec("a") is ["a", "a"]: the second iteration's empty alternative fails.
-    try testing.expectEqualDeep(@as(?[]const ?[2]usize, &.{ .{ 0, 1 }, .{ 0, 1 } }), try spansOf(a, "(|a)+", "a"));
+    try expect.equalDeep(@as(?[]const ?[2]usize, &.{ .{ 0, 1 }, .{ 0, 1 } }), try spansOf(a, "(|a)+", "a"));
     // /(a*)*/.exec("b") is ["", undefined]: the one iteration matched empty, so none counts.
-    try testing.expectEqualDeep(@as(?[]const ?[2]usize, &.{ .{ 0, 0 }, null }), try spansOf(a, "(a*)*", "b"));
+    try expect.equalDeep(@as(?[]const ?[2]usize, &.{ .{ 0, 0 }, null }), try spansOf(a, "(a*)*", "b"));
     // /(a*|b)*/.exec("b") is ["b", "b"]: a* matches empty and fails, b is taken.
-    try testing.expectEqualDeep(@as(?[]const ?[2]usize, &.{ .{ 0, 1 }, .{ 0, 1 } }), try spansOf(a, "(a*|b)*", "b"));
+    try expect.equalDeep(@as(?[]const ?[2]usize, &.{ .{ 0, 1 }, .{ 0, 1 } }), try spansOf(a, "(a*|b)*", "b"));
     // /(a*)?/.exec("") is ["", undefined].
-    try testing.expectEqualDeep(@as(?[]const ?[2]usize, &.{ .{ 0, 0 }, null }), try spansOf(a, "(a*)?", ""));
+    try expect.equalDeep(@as(?[]const ?[2]usize, &.{ .{ 0, 0 }, null }), try spansOf(a, "(a*)?", ""));
 }
 
 test "an iteration clears its atom's captures, and a lookahead keeps its first success's" {
@@ -324,10 +325,10 @@ test "an iteration clears its atom's captures, and a lookahead keeps its first s
     defer arena.deinit();
     const a = arena.allocator();
     // /(?:(a)|b)+/.exec("ab") is ["ab", undefined].
-    try testing.expectEqualDeep(@as(?[]const ?[2]usize, &.{ .{ 0, 2 }, null }), try spansOf(a, "(?:(a)|b)+", "ab"));
+    try expect.equalDeep(@as(?[]const ?[2]usize, &.{ .{ 0, 2 }, null }), try spansOf(a, "(?:(a)|b)+", "ab"));
     // /(?=(a+))/.exec("baaabac") is ["", "aaa"] at 1: the lookahead's first success, greedy,
     // and no backtracking into it.
-    try testing.expectEqualDeep(@as(?[]const ?[2]usize, &.{ .{ 1, 1 }, .{ 1, 4 } }), try spansOf(a, "(?=(a+))", "baaabac"));
+    try expect.equalDeep(@as(?[]const ?[2]usize, &.{ .{ 1, 1 }, .{ 1, 4 } }), try spansOf(a, "(?=(a+))", "baaabac"));
     // /(?=(a+))a*b/.exec("baaabac") is ["aaab", "aaa"].
-    try testing.expectEqualDeep(@as(?[]const ?[2]usize, &.{ .{ 1, 5 }, .{ 1, 4 } }), try spansOf(a, "(?=(a+))a*b", "baaabac"));
+    try expect.equalDeep(@as(?[]const ?[2]usize, &.{ .{ 1, 5 }, .{ 1, 4 } }), try spansOf(a, "(?=(a+))a*b", "baaabac"));
 }

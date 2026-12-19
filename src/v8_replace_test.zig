@@ -9,6 +9,7 @@ const Regex = @import("Regex.zig");
 const Syntax = @import("Syntax.zig");
 const Reused = @import("testing/Reused.zig");
 const testing = std.testing;
+const expect = @import("shakedown").expect;
 
 const Replace = struct {
     pattern: []const u8,
@@ -114,6 +115,6 @@ test "V8's verdicts on replace and split, through the ECMAScript dialect" {
             return error.TestUnexpectedResult;
         }
     }
-    try testing.expectEqual(12550, file.replaces.len);
-    try testing.expectEqual(7668, file.splits.len);
+    try expect.equal(12550, file.replaces.len);
+    try expect.equal(7668, file.splits.len);
 }
