@@ -116,7 +116,7 @@ fn spansEql(groups: anytype, want: []const ?[2]usize) bool {
 test "V8's verdicts, through the ECMAScript dialect" {
     var state: std.heap.ArenaAllocator = .init(testing.allocator);
     defer state.deinit();
-    const file = try strand.json.parseLeaky(File, state.allocator(), v8_verdicts.bytes, .{});
+    const file = try strand.json.parseLeaky(File, state.allocator(), v8_verdicts.bytes, .{}, .{});
     // A pattern's regexes, caches, syntax tree and HIR live while its cases run, and a case's
     // groups and the oracle's states while it runs, each in pages the next reuses. Each cache
     // takes its engines' budgets when made, so 4,920 patterns compiled twice, cached and freed

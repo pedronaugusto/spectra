@@ -80,7 +80,7 @@ test "V8's verdicts on replace and split, through the ECMAScript dialect" {
     var state: std.heap.ArenaAllocator = .init(testing.allocator);
     defer state.deinit();
     const a = state.allocator();
-    const file = try strand.json.parseLeaky(File, a, v8_replace.bytes, .{});
+    const file = try strand.json.parseLeaky(File, a, v8_replace.bytes, .{}, .{});
     try testing.expectEqualStrings("v26.10.0", file.node);
     var compiled: Reused = .init(testing.allocator);
     defer compiled.deinit();
