@@ -24,8 +24,8 @@
             .hash = "shakedown-0.8.0-BR8U402uHQCxCM_tR_VVDF3Ub8vARHbSZtM_MGNyRZG4",
         },
         .preflight = .{
-            .url = "git+https://github.com/pedronaugusto/preflight?ref=v0.23.0#434793491d7d86644569c9645aca3925b813cf89",
-            .hash = "preflight-0.23.0-LX1Zwgb1NwC4XZemCVhy7GVeScm93VkUvmZZoC7pxrXD",
+            .url = "git+https://github.com/pedronaugusto/preflight?ref=v0.23.1#742fcc09b4b1f5a22f22d7050bfdfb23b18ef9bb",
+            .hash = "preflight-0.23.1-LX1ZwoEuOADMu1kzfkW-04R6AAHtfDV_ctYo7WRDochB",
         },
         .strand = .{
             .url = "git+https://github.com/pedronaugusto/strand?ref=v0.16.0#365a9ad7fcb81ef904dc4be2d8e84e3b69bc6766",
