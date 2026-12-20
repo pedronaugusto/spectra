@@ -1,4 +1,5 @@
 {
+  "site": {"description": "Regular expressions for Zig in linear time", "category": "text", "license": "MIT"},
   "policy": "family",
   "sources": [
     "src"
