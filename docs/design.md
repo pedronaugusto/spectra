@@ -279,8 +279,25 @@ with `error.Stale`. This is a returned error, not an invariant, because a branch
 legitimately holds states across steps that may clear. `error.GaveUp` follows the searches'
 give-up rule. `Automaton.zig`'s doc gives the recovery recipe, and the tests drive it. On `Stale`,
 re-walk the path from `start` while the re-walks stay within ten times the bytes stepped. Otherwise,
-and on `GaveUp`, answer with searches anchored at both ends (`SearchOptions.anchored` of `both`) and stop pruning. The automaton runs on
-the searches' transition code, not on a second DFA.
+and on `GaveUp`, answer with searches anchored at both ends (`SearchOptions.anchored` of `both`) and
+stop pruning. The automaton runs on the searches' transition code, not on a second DFA.
+
+## Where a search looks, and what it leaves
+
+Every search takes the haystack and `SearchOptions`: `span`, the part searched, and `anchored`,
+whether a match must start where the span does (`start`) or cover it (`both`). Assertions and
+lookarounds see the whole haystack either way. A span that does not lie inside the haystack is
+refused in every build. `isMatch` has scans of its own that need no match's end; given a span or an
+anchor, a pattern with lookaround answers it as `find` does, under `find`'s `longestHaystack`.
+
+`captures` and `nextCaptures` return the match's groups, a slice in the `Cache` that its next search
+writes over. The cache allocates it once, and `cacheBytes` counts it, so no search allocates.
+
+A `Cache` serves one iteration at a time. `Matches` and `Splits` build lookaround's rows once, at
+their first step, and read the groups from the cache; another search on the same cache replaces
+both. So every search raises `Cache.generation`, and an iteration keeps the one it began at and
+refuses to go on, in every build, where the cache's is another. A search inside the loop, or inside
+a `.call` replacement, takes a cache of its own.
 
 ## Replace and split
 
@@ -292,19 +309,21 @@ matches it replaced. What replaces a match is one parameter, a `Replacement`:
 - `.literal`: bytes written as they are;
 - `.call`: a function given the haystack, the groups and the writer.
 
-`limit` null replaces every match, 0 replaces none, and n replaces the first n. regex's `replacen`
-reads 0 as all; spectra deliberately does not. `Regex.expand` is the template step on its own.
+`ReplaceOptions.limit` null replaces every match, 0 replaces none, and n replaces the first n.
+regex's `replacen` reads 0 as all; spectra deliberately does not. `Regex.expand` is the template
+step on its own.
 
 `split` iterates the pieces between matches by the dialect's rules. In Rust these are regex's
 `split`/`splitn`. In ECMAScript this is ECMA-262's SplitMatcher, with each match's groups among the
-pieces (`Piece.text == null` for a group that took no part). spectra finds the split points
-leftmost-first rather than trying each position, so the split stays linear.
+pieces (`Piece.text == null` for a group that took no part). `SplitOptions.limit` bounds the pieces.
+spectra finds the split points leftmost-first rather than trying each position, so the split stays
+linear.
 
 Matches come as `findAll` gives them. In Rust, an empty match right after the previous match is
 passed over, as regex does. In ECMAScript, the next search after an empty match starts one
 character on, as a global `exec` does. Every search runs over the whole haystack from a position,
 never over a slice, so lookbehinds and `\b` see the text before it. Neither function allocates: the
-caller passes the group slice (`captureCount()` long, checked in every build) and owns the writer.
+groups are the cache's, and the caller owns the writer.
 
 ## Bounds
 
@@ -315,7 +334,8 @@ loses the engine the limit governs, and never runs slowly. The defaults (`Limits
 - `nesting` 250: groups, and classes in classes;
 - `repetition` 1000: the largest `{n,m}` bound;
 - `nfa` 10 MiB: the HIR's sets and the automaton;
-- `cache` 32 MiB: everything one `Cache` holds, refused at compile (`cache_too_large`);
+- `cache` 32 MiB: everything one `Cache` holds, a match's groups among it, refused at compile
+  (`cache_too_large`);
 - `lazy_dfa` 2 MiB: each lazy DFA's store, within `cache`; too small, and there is no lazy DFA;
 - `backtrack` 256 KiB: the backtracker's bits and stack, within `cache`;
 - `onepass` 1 MiB: the one-pass table, kept in the `Regex`;
@@ -348,9 +368,10 @@ kernel module with that module's instructions.
 
 - The pattern is untrusted: any bytes. Parsing, translation and compiling are bounded by `Limits`
   before allocating.
-- A caller's mistake is `aegis.assert.invariant`, checked in every build. Examples: a capture or
-  group slice of the wrong length, a cache or a `Set.Patterns` of another set or automaton, or a
-  match read against another set.
+- A caller's mistake is `aegis.assert.invariant`, checked in every build. Examples: a span outside the
+  haystack, a search on a cache another iteration still reads, a cache or a `Set.Patterns` of another
+  set or automaton, or a match read against another set. The tests make each of the first two in a
+  program of its own (`src/testing/mistakes.zig`) and read why it stopped.
 - A `Regex` or `Set` is immutable and shared by any number of threads. A `Cache` belongs to one
   thread. Each cache keeps the allocator that made it, and its `deinit` takes none.
 - NFA state ids are `aegis.handle.Index(Nfa, u32)`.

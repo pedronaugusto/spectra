@@ -13,11 +13,12 @@ pub fn main(init: std.process.Init) !void {
     std.debug.assert(try re.isMatch(&cache, haystack, .{}));
     const m = (try re.find(&cache, haystack, .{})).?;
     std.debug.assert(std.mem.eql(u8, haystack[m.start..m.end], "ann@example.com"));
-    // Each group's span, the whole match first; null where a group took no part.
+    // Each group's span, the whole match first; null where a group took no part. They live in the
+    // cache until its next search.
     if (try re.captures(&cache, haystack, .{})) |groups| {
         std.debug.assert(std.mem.eql(u8, haystack[groups[2].?.start..groups[2].?.end], "example"));
     }
-    // Every match in turn.
+    // Every match in turn. A search inside the loop takes a cache of its own.
     var it = re.findAll(&cache, haystack, .{});
     var count: usize = 0;
     while (try it.next()) |_| count += 1;

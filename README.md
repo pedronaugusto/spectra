@@ -32,11 +32,12 @@ const haystack = "write to ann@example.com or bob@test.com";
 std.debug.assert(try re.isMatch(&cache, haystack, .{}));
 const m = (try re.find(&cache, haystack, .{})).?;
 std.debug.assert(std.mem.eql(u8, haystack[m.start..m.end], "ann@example.com"));
-// Each group's span, the whole match first; null where a group took no part.
+// Each group's span, the whole match first; null where a group took no part. They live in the
+// cache until its next search.
 if (try re.captures(&cache, haystack, .{})) |groups| {
     std.debug.assert(std.mem.eql(u8, haystack[groups[2].?.start..groups[2].?.end], "example"));
 }
-// Every match in turn.
+// Every match in turn. A search inside the loop takes a cache of its own.
 var it = re.findAll(&cache, haystack, .{});
 var count: usize = 0;
 while (try it.next()) |_| count += 1;
@@ -87,10 +88,11 @@ std.debug.assert(d.span.end == 5);
   (ECMA-262 2025: `u`, `v` with class set operations and `\q{}`, `i`, `m`, `s`, modifiers, named groups; Annex B's
   grammar without `u` or `v`). `ecmascript.validate` says whether a pattern is valid ECMA-262 whatever spectra runs.
 - **Matching.** Leftmost-first, as Rust's `regex` and backtracking engines report it: is-match, find, captures and
-  every match in turn, replace (a template in the dialect's `$` syntax, literal bytes, or a function, written to a
-  writer) and split (by each dialect's rules), over a span of the haystack with assertions seeing the whole of it,
-  anchored or not. Sets of
-  patterns searched in one pass (`Set`), and a stepping automaton for walking a trie or a path (`Automaton`).
+  every match in turn, over a span of the haystack with assertions seeing the whole of it, anchored at its start, at
+  both ends or not at all; replace (a template in the dialect's `$` syntax, literal bytes, or a function, written to a
+  writer) and split (by each dialect's rules), over the whole haystack. No search allocates: a match's groups are the
+  cache's. Sets of patterns searched in one pass (`Set`), and a stepping automaton for walking a trie or a path
+  (`Automaton`).
 - **Lookaround** in the ECMAScript dialect: lookahead and lookbehind, positive and negative, nested, with any body,
   in linear time by the method of Barrière and Pit-Claudel ("Linear Matching of JavaScript Regular Expressions", PLDI
   2024): each lookaround's truth at every position is built before the search reads it, or computed beside it where
