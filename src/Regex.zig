@@ -1174,8 +1174,8 @@ fn capturesOf(re: *const Regex, c: *Cache, input: Input) ?Groups {
 /// `exec`'s, where the search after an empty match starts one character on and after any other
 /// at its end (so an empty match right after a match counts). Either way the search moves on.
 /// Each search runs over the whole haystack from its start, so assertions see before it. With
-/// `options.anchored` of `start`, each match starts where the one before ended; of `both`, there
-/// is one match at most, the span's.
+/// `options.anchored` of `start`, each match starts where the one before ended, or one character
+/// on where that one was empty; of `both`, there is one match at most, the span's.
 ///
 /// The cache serves one iteration at a time: once another search begins on it, taking the next
 /// match is refused, in every build. A search inside the loop takes a cache of its own.
