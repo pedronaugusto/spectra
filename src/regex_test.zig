@@ -477,8 +477,7 @@ test "groups fit within Limits.cache" {
         defer cache.deinit();
         const allocated = counting.allocated_bytes;
         const held = re.cacheBytes();
-        // Lookaround's stores are counted less their tables' few words.
-        if (re.look == null) try expect.equal(held, allocated);
+        try expect.equal(held, allocated);
         const groups = (try re.captures(&cache, case.haystack, .{})).?;
         try expect.equal(case.groups, groups.len);
         for (groups) |g| try testing.expect(g != null);

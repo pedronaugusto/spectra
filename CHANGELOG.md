@@ -26,6 +26,11 @@ follow [Semantic Versioning](https://semver.org/).
 - A cache serves one iteration at a time, checked in every build: `Matches`, `Splits` and `replace` refuse to go on
   once another search begins on their cache. A search inside the loop takes a cache of its own.
 
+### Fixed
+
+- `cacheBytes` and `Limits.cache` count every byte the cache of a pattern with lookaround allocates, and `Limits.cache`
+  every byte of a `Set.Cache`: a few words of tables and bit sets were left out.
+
 ## [0.1.1] - 2026-12-20
 
 ### Changed

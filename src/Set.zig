@@ -114,7 +114,8 @@ fn cacheBytesOf(nfa: *const Nfa, all: ?lazy.Dfa, leftmost: ?lazy.Dfa) ?usize {
     var total = pikevm.sizes(nfa).bytes() orelse return null;
     if (all) |d| total = std.math.add(usize, total, d.bytes()) catch return null;
     if (leftmost) |d| total = std.math.add(usize, total, d.bytes()) catch return null;
-    const bits = (nfa.patterns + 63) / 64 * 8;
+    // `scratch` holds a word for its length before its bits.
+    const bits = ((@as(usize, nfa.patterns) + @bitSizeOf(usize) - 1) / @bitSizeOf(usize) + 1) * @sizeOf(usize);
     return std.math.add(usize, total, bits) catch null;
 }
 

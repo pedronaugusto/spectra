@@ -481,6 +481,8 @@ fn cacheBytesChecked(re: *const Regex) ?usize {
     const engines_bytes = cacheBytesOf(&re.nfa, if (re.dfa) |*d| d else null, if (re.reverse) |*r| &r.dfa else null, re.backtracker, if (re.inner) |*i| &i.dfa else null) orelse return null;
     const l = if (re.look) |*l| l else return engines_bytes;
     var stores = oracle.Cache.bytes(&l.search, null, l.searchCapacity()) + oracle.Cache.bytes(&l.stream, null, l.streamCapacity()) + oracle.Cache.bytes(&l.match, &l.match_nfa, l.matchCapacity());
+    // The tables of the bodies' stores and of the row scans', each entry's own store below.
+    stores += l.bodies.len * @sizeOf(?pikevm.Cache) + l.row_dfas.len * @sizeOf(?lazy.Cache);
     for (l.bodies) |b| if (b) |body| {
         stores = std.math.add(usize, stores, pikevm.sizes(&body.nfa).bytes() orelse return null) catch return null;
     };

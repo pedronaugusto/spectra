@@ -92,6 +92,18 @@ test "a refused pattern is named by its index, and a set too large names none" {
     try expect.equal(null, big.pattern);
 }
 
+test "what a set's cache allocates is what Limits.cache bounds, to the byte" {
+    const patterns = [_][]const u8{ "a+", "b|c" };
+    var set = try Set.compile(gpa, &patterns, .{});
+    defer set.deinit();
+    var counting: std.testing.FailingAllocator = .init(gpa, .{});
+    var cache = try set.cache(counting.allocator());
+    defer cache.deinit();
+    var fits = try Set.compile(gpa, &patterns, .{ .limits = .{ .cache = .fromRaw(counting.allocated_bytes) } });
+    fits.deinit();
+    try expect.failure(error.TooLarge, Set.compile(gpa, &patterns, .{ .limits = .{ .cache = .fromRaw(counting.allocated_bytes - 1) } }));
+}
+
 // Random sets against each pattern alone and against their alternation.
 
 var reached: struct {

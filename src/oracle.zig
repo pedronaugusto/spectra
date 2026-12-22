@@ -270,7 +270,9 @@ pub const Cache = struct {
             total += 2 * m.states.len * SparseSet.bytes_per;
             stack_len = @max(stack_len, m.states.len + m.alternatives.len + 1);
         }
-        total += (p.rows.len + 1) * @sizeOf(Lane) + 2 * ((p.rows.len + 63) / 64 * 8) + (p.rows.len + 1) * @sizeOf(u32);
+        // Each bit set of `ring` holds a word for its length before its bits.
+        const ring_words = 2 * ((p.rows.len + @bitSizeOf(usize) - 1) / @bitSizeOf(usize) + 1);
+        total += (p.rows.len + 1) * @sizeOf(Lane) + ring_words * @sizeOf(usize) + (p.rows.len + 1) * @sizeOf(u32);
         return total + stack_len * @sizeOf(Nfa.StateId);
     }
 
