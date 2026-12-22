@@ -64,7 +64,17 @@ pub fn dev(b: *std.Build, tools: type) void {
     const p = package.builder;
     const filters = if (test_filter) |filter| &.{filter} else &.{};
     const teddy_avx2 = b.option(bool, "teddy-avx2", "The Teddy on AVX2 job's build: the tests take the Teddy test that fails unless the AVX2 kernel runs") orelse false;
-    const tests = b.addTest(.{ .name = "spectra-tests", .filters = filters, .root_module = testModule(b, p, target, optimize, false) });
+    // A failed assertion ends its process, so the suite sees one in a program of its own.
+    const mistakes = b.addExecutable(.{
+        .name = "spectra-mistakes",
+        .root_module = b.createModule(.{
+            .root_source_file = p.path("src/testing/mistakes.zig"),
+            .target = target,
+            .optimize = optimize,
+            .imports = &.{.{ .name = "spectra", .module = package.module("spectra") }},
+        }),
+    });
+    const tests = b.addTest(.{ .name = "spectra-tests", .filters = filters, .root_module = testModule(b, p, mistakes.getEmittedBin(), target, optimize, false) });
     const check = b.step("check", "Compile the tests without running them");
     const test_step = b.step("test", "Run the tests");
     test_step.dependOn(&b.addRunArtifact(tests).step);
@@ -85,7 +95,7 @@ pub fn dev(b: *std.Build, tools: type) void {
     // passes on SSSE3. It joins the tests before addCi, so preflight's runner runs it.
     const teddy_step = b.step("teddy-avx2", "Run the Teddy test on this CPU's AVX2 kernel, ReleaseFast (-Dteddy-avx2=true); fails where the CPU has no AVX2");
     if (teddy_avx2) {
-        const teddy = b.addTest(.{ .name = "teddy-avx2", .filters = &.{"Teddy runs on the widest kernel"}, .root_module = testModule(b, p, target, .fast, true) });
+        const teddy = b.addTest(.{ .name = "teddy-avx2", .filters = &.{"Teddy runs on the widest kernel"}, .root_module = testModule(b, p, mistakes.getEmittedBin(), target, .fast, true) });
         const teddy_run = b.addRunArtifact(teddy);
         test_step.dependOn(&teddy_run.step);
         teddy_step.dependOn(&teddy_run.step);
@@ -109,13 +119,15 @@ pub fn dev(b: *std.Build, tools: type) void {
     tools.preflight.addConsumerCheck(b, p, .{ .package = "spectra", .program = p.path("ci/consumer.zig") });
 }
 
-/// The tests' module. `require_avx2` is the "Teddy on AVX2" job's: its Teddy test fails unless
-/// the AVX2 kernel runs.
-fn testModule(b: *std.Build, p: *std.Build, target: std.Build.ResolvedTarget, optimize: std.lang.Optimize, require_avx2: bool) *std.Build.Module {
+/// The tests' module. `mistakes` is the program the suite runs to see a caller's mistake stopped.
+/// `require_avx2` is the "Teddy on AVX2" job's: its Teddy test fails unless the AVX2 kernel runs.
+fn testModule(b: *std.Build, p: *std.Build, mistakes: std.Build.LazyPath, target: std.Build.ResolvedTarget, optimize: std.lang.Optimize, require_avx2: bool) *std.Build.Module {
     const shakedown = b.dependency("shakedown", .{ .target = target, .optimize = optimize });
     const strand = b.dependency("strand", .{ .target = target, .optimize = optimize });
     const job = b.addOptions();
     job.addOption(bool, "require_avx2", require_avx2);
+    const programs = b.addOptions();
+    programs.addOptionPath("mistakes", mistakes);
     const module = b.createModule(.{
         .root_source_file = p.path("src/tests.zig"),
         .target = target,
@@ -127,6 +139,7 @@ fn testModule(b: *std.Build, p: *std.Build, target: std.Build.ResolvedTarget, op
             .{ .name = "v8_verdicts", .module = embedded(b, p, "testdata/v8/matches.json") },
             .{ .name = "v8_replace", .module = embedded(b, p, "testdata/v8/replace.json") },
             .{ .name = "teddy_job", .module = job.createModule() },
+            .{ .name = "test_programs", .module = programs.createModule() },
         },
     });
     addSourceImports(b, p, module, target, optimize);

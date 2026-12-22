@@ -13,6 +13,12 @@ follow [Semantic Versioning](https://semver.org/).
 - `Options.diagnostic` is `diagnostics`, and `Diagnostic` (`Regex`'s and `syntax`'s) is `Diagnostics`.
 - `ecmascript.validate` and `syntax.parse` take options (`ValidateOptions`, `ParseOptions`) in place of their limits,
   syntax and diagnostic arguments.
+- `Regex.find`, `captures`, `Set.isMatch`, `matches` and `first` take a haystack and `SearchOptions` (`span`, and
+  `anchored`: `no`, `start` or `both`); `Input` is gone: `re.find(&cache, haystack, .{})`, and `.{ .anchored = .both }`
+  where `whole` was set.
+- `Regex.isMatch` and `findAll` take `SearchOptions` last.
+- `Regex.findAllIn` is `findAll` with `span` or `anchored`. Anchored at `both`, it gives one match at most, the
+  span's, in either dialect.
 
 ## [0.1.1] - 2026-12-20
 

@@ -12,11 +12,11 @@
 //! `matches` takes each pattern's matches on their own (the all kind: no thread is dropped at a
 //! match, regex's `RegexSet::matches`); `isMatch` and `first` take the patterns as one
 //! alternation in index order, leftmost-first. Two lazy DFAs answer them: one of the all kind,
-//! for `matches` and every whole search, and one leftmost-first, for where `first`'s match ends,
-//! the PikeVM then searching the span cut there for its start and pattern. Where a lazy DFA quits
-//! or gives up, or the set has none (`Limits.lazy_dfa` too small for its fewest states), the
-//! PikeVM answers the whole span. Every path is linear in the haystack and the set's automaton,
-//! and `Cache.last` says which answered.
+//! for `matches` and every search anchored at both ends, and one leftmost-first, for where
+//! `first`'s match ends, the PikeVM then searching the span cut there for its start and pattern.
+//! Where a lazy DFA quits or gives up, or the set has none (`Limits.lazy_dfa` too small for its
+//! fewest states), the PikeVM answers the whole span. Every path is linear in the haystack and
+//! the set's automaton, and `Cache.last` says which answered.
 const Set = @This();
 const std = @import("std");
 const aegis = @import("aegis");
@@ -33,7 +33,8 @@ const lazy = @import("lazy.zig");
 const Automaton = @import("Automaton.zig");
 
 pub const Span = Regex.Span;
-pub const Input = Regex.Input;
+pub const SearchOptions = Regex.SearchOptions;
+const Input = pikevm.Input;
 pub const Options = Regex.Options;
 pub const CompileError = Regex.CompileError;
 pub const SearchError = Regex.SearchError;
@@ -246,24 +247,24 @@ pub fn patterns(set: *const Set, gpa: Allocator) Allocator.Error!Patterns {
     return .{ .gpa = gpa, .bits = try .initEmpty(gpa, set.len()), .set = set.id };
 }
 
-/// Whether some pattern matches in `input`. `error.HaystackTooLong` never occurs: a set holds
-/// no lookaround (refused at compile), so it stores no rows.
-pub fn isMatch(set: *const Set, c: *Cache, input: Input) SearchError!bool {
+/// Whether some pattern matches where `options` look in `haystack`. `error.HaystackTooLong` never
+/// occurs: a set holds no lookaround (refused at compile), so it stores no rows.
+pub fn isMatch(set: *const Set, c: *Cache, haystack: []const u8, options: SearchOptions) SearchError!bool {
     set.checkCache(c);
-    var earliest = input;
+    var earliest: Input = .from(haystack, options);
     earliest.earliest = true;
     c.scratch.unsetAll();
     return set.searchAll(c, earliest, &c.scratch) > 0;
 }
 
-/// Every pattern with a match in `input`, each pattern's matches taken on their own, in `out`
-/// (cleared first); whether any did. With `input.whole`, only a match covering the span counts.
-/// `error.HaystackTooLong` never occurs: a set stores no rows.
-pub fn matches(set: *const Set, c: *Cache, input: Input, out: *Patterns) SearchError!bool {
+/// Every pattern with a match where `options` look in `haystack`, each pattern's matches taken on
+/// their own, in `out` (cleared first); whether any did. Anchored at `both`, only a match
+/// covering the span counts. `error.HaystackTooLong` never occurs: a set stores no rows.
+pub fn matches(set: *const Set, c: *Cache, haystack: []const u8, out: *Patterns, options: SearchOptions) SearchError!bool {
     set.checkCache(c);
     aegis.assert.invariant(out.set == set.id, "a pattern set is filled by the set it was made for");
     out.bits.unsetAll();
-    return set.searchAll(c, input, &out.bits) > 0;
+    return set.searchAll(c, .from(haystack, options), &out.bits) > 0;
 }
 
 /// The all kind on the lazy DFA, or the PikeVM where it has none, quits or gives up: how many
@@ -283,11 +284,12 @@ fn searchAll(set: *const Set, c: *Cache, input: Input, out: *std.bit_set.Dynamic
     return out.count();
 }
 
-/// The leftmost-first match over the set, as if its patterns were one alternation in index
-/// order, and the pattern it belongs to. `error.HaystackTooLong` never occurs: a set stores no
-/// rows.
-pub fn first(set: *const Set, c: *Cache, input: Input) SearchError!?Match {
+/// The leftmost-first match over the set where `options` look in `haystack`, as if its patterns
+/// were one alternation in index order, and the pattern it belongs to. `error.HaystackTooLong`
+/// never occurs: a set stores no rows.
+pub fn first(set: *const Set, c: *Cache, haystack: []const u8, options: SearchOptions) SearchError!?Match {
     set.checkCache(c);
+    const input: Input = .from(haystack, options);
     if (input.whole) {
         // Every match covers the span, and the alternation prefers the lowest pattern.
         c.scratch.unsetAll();

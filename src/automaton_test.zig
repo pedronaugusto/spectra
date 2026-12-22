@@ -15,7 +15,7 @@ const gpa = testing.allocator;
 
 /// Whether `path` matches whole: what `isMatch(stepEnd(state))` answers.
 fn matchesWhole(re: *const Regex, c: *Regex.Cache, path: []const u8) !bool {
-    return (try re.find(c, .{ .haystack = path, .span = .{ .start = 0, .end = path.len }, .whole = true })) != null;
+    return re.isMatch(c, path, .{ .anchored = .both });
 }
 
 test "a walk asks whether the bytes so far match, keeping the longer alternatives" {

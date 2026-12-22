@@ -10,5 +10,5 @@ pub fn main(init: std.process.Init) !void {
     defer re.deinit();
     var cache = try re.cache(init.gpa);
     defer cache.deinit();
-    std.debug.assert(try re.isMatch(&cache, "write to ann@example.com"));
+    std.debug.assert(try re.isMatch(&cache, "write to ann@example.com", .{}));
 }

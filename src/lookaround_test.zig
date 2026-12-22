@@ -44,9 +44,9 @@ test "lookahead and lookbehind, positive and negative, nested, through every sea
         defer re.deinit();
         var c = try re.cache(gpa);
         defer c.deinit();
-        try expect.equal(case.want, try re.find(&c, .of(case.haystack)));
+        try expect.equal(case.want, try re.find(&c, case.haystack, .{}));
         try expect.equal(Regex.Cache.Path.lookaround_lazy_dfa, c.last);
-        try expect.equal(case.want != null, try re.isMatch(&c, case.haystack));
+        try expect.equal(case.want != null, try re.isMatch(&c, case.haystack, .{}));
         try expect.equal(Regex.Cache.Path.lookaround_scan_lazy_dfa, c.last);
     }
     // Every match in turn: the rows built once for the haystack.
@@ -54,7 +54,7 @@ test "lookahead and lookbehind, positive and negative, nested, through every sea
     defer re.deinit();
     var c = try re.cache(gpa);
     defer c.deinit();
-    var it = re.findAll(&c, "a,bc,,d");
+    var it = re.findAll(&c, "a,bc,,d", .{});
     try expect.equal(span(2, 4), try it.next());
     try expect.equal(span(6, 7), try it.next());
     try expect.equal(null, try it.next());
@@ -67,13 +67,13 @@ test "zod's email pattern: every lookahead streams, so is-match stores nothing" 
     var c = try re.cache(gpa);
     defer c.deinit();
     try expect.equal(null, re.longestHaystack(.is_match));
-    try testing.expect(try re.isMatch(&c, "ann.lee@example.com"));
-    try testing.expect(!try re.isMatch(&c, ".ann@example.com"));
-    try testing.expect(!try re.isMatch(&c, "ann..lee@example.com"));
-    try testing.expect(!try re.isMatch(&c, "ann@example"));
+    try testing.expect(try re.isMatch(&c, "ann.lee@example.com", .{}));
+    try testing.expect(!try re.isMatch(&c, ".ann@example.com", .{}));
+    try testing.expect(!try re.isMatch(&c, "ann..lee@example.com", .{}));
+    try testing.expect(!try re.isMatch(&c, "ann@example", .{}));
     // `find` stores the rows of both lookaheads.
     try testing.expect(re.longestHaystack(.find) != null);
-    try expect.equal(span(0, 19), try re.find(&c, .of("ann.lee@example.com")));
+    try expect.equal(span(0, 19), try re.find(&c, "ann.lee@example.com", .{}));
 }
 
 test "a haystack whose rows pass Limits.oracle is refused by name, before a byte is read" {
@@ -89,12 +89,16 @@ test "a haystack whose rows pass Limits.oracle is refused by name, before a byte
     var ac = try ahead.cache(gpa);
     defer ac.deinit();
     try expect.equal(@as(?usize, @bitSizeOf(usize) - 1), ahead.longestHaystack(.find));
-    try expect.equal(null, try ahead.find(&ac, .of(&fits)));
-    try expect.failure(error.HaystackTooLong, ahead.find(&ac, .of(&long)));
-    try expect.failure(error.HaystackTooLong, ahead.captures(&ac, .of(&long), &groups));
+    try expect.equal(null, try ahead.find(&ac, &fits, .{}));
+    try expect.failure(error.HaystackTooLong, ahead.find(&ac, &long, .{}));
+    try expect.failure(error.HaystackTooLong, ahead.captures(&ac, &long, &groups, .{}));
     // Is-match reads backward and streams it: no limit.
     try expect.equal(null, ahead.longestHaystack(.is_match));
-    try testing.expect(!try ahead.isMatch(&ac, &long));
+    try testing.expect(!try ahead.isMatch(&ac, &long, .{}));
+    // Anchored or given a span, it reads as find does, and find's limit is its limit.
+    try testing.expect(!try ahead.isMatch(&ac, &fits, .{ .anchored = .start }));
+    try expect.failure(error.HaystackTooLong, ahead.isMatch(&ac, &long, .{ .anchored = .start }));
+    try expect.failure(error.HaystackTooLong, ahead.isMatch(&ac, &long, .{ .span = .{ .start = 0, .end = 1 } }));
 
     // A lookbehind streams beside find's PikeVM: no limit there; every match in turn stores it.
     var behind = try Regex.compile(gpa, "(?<=a)b", .{ .syntax = ecma, .limits = tiny });
@@ -106,10 +110,10 @@ test "a haystack whose rows pass Limits.oracle is refused by name, before a byte
     try expect.equal(@as(?usize, @bitSizeOf(usize) - 1), behind.longestHaystack(.find_all));
     var longer: [@bitSizeOf(usize) + 1]u8 = @splat('a');
     longer[longer.len - 1] = 'b';
-    try expect.equal(span(longer.len - 1, longer.len), try behind.find(&bc, .of(&longer)));
-    try testing.expect(try behind.captures(&bc, .of(&longer), &groups));
-    try testing.expect(try behind.isMatch(&bc, &longer));
-    var it = behind.findAll(&bc, &longer);
+    try expect.equal(span(longer.len - 1, longer.len), try behind.find(&bc, &longer, .{}));
+    try testing.expect(try behind.captures(&bc, &longer, &groups, .{}));
+    try testing.expect(try behind.isMatch(&bc, &longer, .{}));
+    var it = behind.findAll(&bc, &longer, .{});
     try expect.failure(error.HaystackTooLong, it.next());
 }
 
@@ -121,7 +125,7 @@ fn expectGroups(pattern: []const u8, haystack: []const u8, want: []const ?Regex.
     defer c.deinit();
     const groups = try gpa.alloc(?Regex.Span, re.captureCount());
     defer gpa.free(groups);
-    try testing.expect(try re.captures(&c, .of(haystack), groups));
+    try testing.expect(try re.captures(&c, haystack, groups, .{}));
     try expect.equalSlices(?Regex.Span, want, groups);
 }
 
@@ -141,7 +145,7 @@ test "a positive lookaround's groups are its first success's, read its way; a ne
     var c = try re.cache(gpa);
     defer c.deinit();
     var groups: [3]?Regex.Span = undefined;
-    try testing.expect(try re.captures(&c, .of("ab"), &groups));
+    try testing.expect(try re.captures(&c, "ab", &groups, .{}));
     try expect.equal(span(1, 2), groups[0]);
     try expect.equal(null, groups[1]);
     try expect.equal(span(1, 2), groups[2]);
@@ -159,14 +163,14 @@ test "the lazy DFA reads up to four stored rows as columns, and past that the Pi
     defer five.deinit();
     var fc = try five.cache(gpa);
     defer fc.deinit();
-    try expect.equal(span(1, 2), try five.find(&fc, .of("ba")));
+    try expect.equal(span(1, 2), try five.find(&fc, "ba", .{}));
     try expect.equal(Regex.Cache.Path.pikevm_columns, fc.last);
     // Four: the lazy DFA.
     var four = try Regex.compile(gpa, "(?=a)(?=\\w)(?=[a-z])(?!b)a", .{ .syntax = ecma });
     defer four.deinit();
     var gc = try four.cache(gpa);
     defer gc.deinit();
-    try expect.equal(span(1, 2), try four.find(&gc, .of("ba")));
+    try expect.equal(span(1, 2), try four.find(&gc, "ba", .{}));
     try expect.equal(Regex.Cache.Path.lookaround_lazy_dfa, gc.last);
 }
 
@@ -176,11 +180,9 @@ test "a search starting past the haystack's start runs the streamed lanes alone 
     var c = try re.cache(gpa);
     defer c.deinit();
     // The a lies before the span: the lanes read it.
-    const input: Regex.Input = .{ .haystack = "axxb", .span = .{ .start = 2, .end = 4 } };
-    try expect.equal(span(3, 4), try re.find(&c, input));
+    try expect.equal(span(3, 4), try re.find(&c, "axxb", .{ .span = span(2, 4) }));
     try expect.equal(Regex.Cache.Path.lookaround_lazy_dfa, c.last);
-    const none: Regex.Input = .{ .haystack = "xxxb", .span = .{ .start = 2, .end = 4 } };
-    try expect.equal(null, try re.find(&c, none));
+    try expect.equal(null, try re.find(&c, "xxxb", .{ .span = span(2, 4) }));
 }
 
 test "where the lazy DFA's store keeps clearing, it gives up and the PikeVM finds the same match" {
@@ -200,7 +202,7 @@ test "where the lazy DFA's store keeps clearing, it gives up and the PikeVM find
     defer alone.deinit();
     var ac = try alone.cache(gpa);
     defer ac.deinit();
-    try expect.equal(try alone.find(&ac, .of(&hay)), try small.find(&sc, .of(&hay)));
+    try expect.equal(try alone.find(&ac, &hay, .{}), try small.find(&sc, &hay, .{}));
     try expect.equal(Regex.Cache.Path.lookaround_lazy_dfa_fell_back, sc.last);
     try expect.equal(Regex.Cache.Path.lookaround_pikevm, ac.last);
 }
@@ -291,7 +293,7 @@ fn anySearch(_: void, case: *shakedown.Case) !void {
     // Find streams the main expression's lookbehinds beside the PikeVM.
     if (re.look.?.stream.stored < re.look.?.search.stored) reached.find_streaming += 1;
     errdefer std.debug.print("/{s}/ on {any}: ECMA-262 {any}\n", .{ text.items, hay.items, want });
-    try expect.equal(want != null, try re.isMatch(&c, hay.items));
+    try expect.equal(want != null, try re.isMatch(&c, hay.items, .{}));
     switch (c.last) {
         .lookaround_scan_lazy_dfa => reached.scan_lazy_dfa += 1,
         .lookaround_scan_fell_back => reached.scan_fell_back += 1,
@@ -301,7 +303,7 @@ fn anySearch(_: void, case: *shakedown.Case) !void {
     reached.rows_lazy_dfa += c.rows_lazy_dfa;
     reached.rows_fell_back += c.rows_fell_back;
     const groups = try a.alloc(?Regex.Span, re.captureCount());
-    const found = try re.captures(&c, .of(hay.items), groups);
+    const found = try re.captures(&c, hay.items, groups, .{});
     try expect.equal(want != null, found);
     const w = want orelse return;
     reached.matched += 1;
@@ -313,7 +315,7 @@ fn anySearch(_: void, case: *shakedown.Case) !void {
         }
     }
     if (groups.len > 1) reached.groups += 1;
-    try expect.equal(groups[0], try re.find(&c, .of(hay.items)));
+    try expect.equal(groups[0], try re.find(&c, hay.items, .{}));
     switch (c.last) {
         .lookaround_lazy_dfa => reached.lazy_dfa += 1,
         .lookaround_lazy_dfa_fell_back => reached.fell_back += 1,
@@ -326,8 +328,8 @@ fn anySearch(_: void, case: *shakedown.Case) !void {
 /// A search over a span that starts past 0, on the lazy DFA (its lanes run up to the start) and
 /// on the PikeVM alone: the same match.
 fn spanAgrees(re: *const Regex, c: *Regex.Cache, alone: *const Regex, ac: *Regex.Cache, haystack: []const u8, start: usize) !void {
-    const input: Regex.Input = .{ .haystack = haystack, .span = .{ .start = start, .end = haystack.len } };
-    try expect.equal(try alone.find(ac, input), try re.find(c, input));
+    const options: Regex.SearchOptions = .{ .span = span(start, haystack.len) };
+    try expect.equal(try alone.find(ac, haystack, options), try re.find(c, haystack, options));
     reached.spans += 1;
 }
 
@@ -345,8 +347,7 @@ test "a span search past where a lookbehind's lane died reads the byte before it
         defer re.deinit();
         var c = try re.cache(gpa);
         defer c.deinit();
-        const input: Regex.Input = .{ .haystack = case.haystack, .span = .{ .start = case.start, .end = case.end } };
-        try expect.equal(case.want, try re.find(&c, input));
+        try expect.equal(case.want, try re.find(&c, case.haystack, .{ .span = span(case.start, case.end) }));
         try expect.equal(.lookaround_lazy_dfa, c.last);
     }
     // The class: lanes that die (bodies anchored at the start, nested or not) before every look
@@ -368,9 +369,9 @@ test "a span search past where a lookbehind's lane died reads the byte before it
         var ac = try alone.cache(gpa);
         defer ac.deinit();
         for (haystacks) |haystack| for (1..haystack.len + 1) |start| for (start..haystack.len + 1) |end| {
-            const input: Regex.Input = .{ .haystack = haystack, .span = .{ .start = start, .end = end } };
+            const options: Regex.SearchOptions = .{ .span = span(start, end) };
             errdefer std.debug.print("/{s}/ on {any} [{d}, {d})\n", .{ pattern, haystack, start, end });
-            try expect.equal(try alone.find(&ac, input), try re.find(&c, input));
+            try expect.equal(try alone.find(&ac, haystack, options), try re.find(&c, haystack, options));
             if (c.last == .lookaround_lazy_dfa) lazy_runs += 1;
         };
     }

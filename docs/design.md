@@ -253,7 +253,7 @@ pattern that matched alone to get its captures. Each query is one pass:
 
 Two lazy DFAs answer a set. One is of the **all** kind: no thread is dropped at a match, and a
 state's match is the set of patterns it reached. It serves `matches`, `isMatch` (stopping at the
-first match) and whole searches. The other is leftmost-first, for where `first`'s match ends, and
+first match) and searches anchored at both ends. The other is leftmost-first, for where `first`'s match ends, and
 then the PikeVM over the cut span finds its start and pattern. The PikeVM answers wherever a DFA
 quits, gives up or is absent. Sets have no prefilter.
 
@@ -279,7 +279,7 @@ with `error.Stale`. This is a returned error, not an invariant, because a branch
 legitimately holds states across steps that may clear. `error.GaveUp` follows the searches'
 give-up rule. `Automaton.zig`'s doc gives the recovery recipe, and the tests drive it. On `Stale`,
 re-walk the path from `start` while the re-walks stay within ten times the bytes stepped. Otherwise,
-and on `GaveUp`, answer with whole searches (`Input.whole`) and stop pruning. The automaton runs on
+and on `GaveUp`, answer with searches anchored at both ends (`SearchOptions.anchored` of `both`) and stop pruning. The automaton runs on
 the searches' transition code, not on a second DFA.
 
 ## Replace and split

@@ -37,7 +37,8 @@ const Automaton = @import("Automaton.zig");
 const oracle = @import("oracle.zig");
 
 pub const Span = pikevm.Span;
-pub const Input = pikevm.Input;
+pub const SearchOptions = pikevm.SearchOptions;
+const Input = pikevm.Input;
 pub const Diagnostics = diagnostic_zig.Diagnostics;
 
 gpa: Allocator,
@@ -490,6 +491,8 @@ fn cacheBytesChecked(re: *const Regex) ?usize {
 
 /// The longest haystack `search` takes on this pattern, or null where it takes any: where the
 /// pattern holds a lookaround that search stores rows for, what `Limits.oracle` holds.
+/// `is_match` is `isMatch` with the default options; given a span or an anchor it stores what
+/// `find` does, so its limit is `find`'s.
 pub fn longestHaystack(re: *const Regex, search: Search) ?usize {
     const l = if (re.look) |*l| l else return null;
     return switch (search) {
@@ -593,7 +596,8 @@ pub const Cache = struct {
         /// `Strategy.reverse_inner`: the inner literals' prefilter, P's reverse lazy DFA from
         /// an occurrence, and the lazy DFA anchored at the start it found.
         reverse_inner,
-        /// `Input.whole`: the PikeVM over the span, a match counted only at its end.
+        /// `SearchOptions.anchored` of `both`: the PikeVM over the span, a match counted only at
+        /// its end.
         whole,
         /// A pattern with lookaround: the PikeVM over the main automaton, its `check` states
         /// answered by the rows stored before it read a byte.
@@ -895,11 +899,18 @@ pub const SearchError = error{HaystackTooLong};
 /// The kinds of search, which may store different rows.
 pub const Search = enum { is_match, find, captures, find_all };
 
-/// Whether some match is in `haystack`. `error.HaystackTooLong` only as `SearchError` says,
-/// never otherwise.
-pub fn isMatch(re: *const Regex, c: *Cache, haystack: []const u8) SearchError!bool {
-    if (re.look) |*l| return re.isMatchLook(l, c, haystack);
-    var input: Input = .of(haystack);
+/// Whether some match is where `options` look in `haystack`. `error.HaystackTooLong` only as
+/// `SearchError` says, never otherwise.
+pub fn isMatch(re: *const Regex, c: *Cache, haystack: []const u8, options: SearchOptions) SearchError!bool {
+    var input: Input = .from(haystack, options);
+    if (re.look) |*l| {
+        // That scan reads the whole haystack for a match anywhere; a span or an anchor is `find`'s.
+        if (options.span == null and options.anchored == .no) return re.isMatchLook(l, c, haystack);
+        try re.rows(c, haystack, .one);
+        return re.findSpan(c, input) != null;
+    }
+    // The lazy DFA's leftmost-first match may stop short of the span's end where another covers it.
+    if (input.whole) return re.findSpan(c, input) != null;
     if (re.strategy == .reverse_anchored or re.strategy == .literal or re.strategy == .reverse_suffix or re.strategy == .reverse_inner) return re.findSpan(c, input) != null;
     input.earliest = true;
     c.pike.visited = 0;
@@ -908,10 +919,11 @@ pub fn isMatch(re: *const Regex, c: *Cache, haystack: []const u8) SearchError!bo
     return pikevm.search(&re.nfa, &c.pike, cut, &.{}) != null;
 }
 
-/// The leftmost-first match. `error.HaystackTooLong` only as `SearchError` says, never
-/// otherwise.
-pub fn find(re: *const Regex, c: *Cache, input: Input) SearchError!?Span {
-    try re.rows(c, input.haystack, .one);
+/// The leftmost-first match where `options` look in `haystack`. `error.HaystackTooLong` only as
+/// `SearchError` says, never otherwise.
+pub fn find(re: *const Regex, c: *Cache, haystack: []const u8, options: SearchOptions) SearchError!?Span {
+    const input: Input = .from(haystack, options);
+    try re.rows(c, haystack, .one);
     return re.findSpan(c, input);
 }
 
@@ -1098,8 +1110,9 @@ fn slotted(re: *const Regex, c: *Cache, input: Input, slots: []?usize) ?usize {
 /// the one-pass DFA, the backtracker or the PikeVM searches it alone, anchored at its start: the
 /// preferred match from there ends where they said, so its captures are the leftmost-first
 /// match's. `error.HaystackTooLong` only as `SearchError` says, never otherwise.
-pub fn captures(re: *const Regex, c: *Cache, input: Input, out: []?Span) SearchError!bool {
-    try re.rows(c, input.haystack, .one);
+pub fn captures(re: *const Regex, c: *Cache, haystack: []const u8, out: []?Span, options: SearchOptions) SearchError!bool {
+    const input: Input = .from(haystack, options);
+    try re.rows(c, haystack, .one);
     return re.capturesOf(c, input, out);
 }
 
@@ -1136,7 +1149,9 @@ fn capturesOf(re: *const Regex, c: *Cache, input: Input, out: []?Span) bool {
 /// regex's rule, an empty match right after the one before passed over; in ECMAScript's, a global
 /// `exec`'s, where the search after an empty match starts one character on and after any other
 /// at its end (so an empty match right after a match counts). Either way the search moves on.
-/// Each search runs over the whole haystack from its start, so assertions see before it.
+/// Each search runs over the whole haystack from its start, so assertions see before it. With
+/// `options.anchored` of `start`, each match starts where the one before ended; of `both`, there
+/// is one match at most, the span's.
 ///
 /// Each search is linear, and each starts where the last match ended, so the iteration is linear
 /// where each search stops near its match: over many matches and near misses alike. It is not
@@ -1145,13 +1160,8 @@ fn capturesOf(re: *const Regex, c: *Cache, input: Input, out: []?Span) bool {
 /// of the run, so the iteration is quadratic in the run (counted in the tests: twice the run,
 /// four times the work). Leftmost-first matching is like this in every engine, regex's among
 /// them; a caller iterating over untrusted haystacks bounds them by span.
-pub fn findAll(re: *const Regex, c: *Cache, haystack: []const u8) Matches {
-    return re.findAllIn(c, .of(haystack));
-}
-
-/// `findAll` over a span, or anchored: each match then starts where the one before ended.
-pub fn findAllIn(re: *const Regex, c: *Cache, input: Input) Matches {
-    return .{ .re = re, .cache = c, .input = input };
+pub fn findAll(re: *const Regex, c: *Cache, haystack: []const u8, options: SearchOptions) Matches {
+    return .{ .re = re, .cache = c, .input = .from(haystack, options) };
 }
 
 pub const Matches = struct {
@@ -1184,9 +1194,11 @@ pub const Matches = struct {
 
     /// Where the next search starts: at the match's end; in ECMAScript one character past an
     /// empty match (AdvanceStringIndex; in UTF-8 the search passes over the rest of a code
-    /// point's encoding).
+    /// point's encoding). A match that covers the span is the only one: the next search starts
+    /// past the span, where there is none.
     fn moveOn(m: *Matches, found: Span) void {
-        m.input.span.start = if (m.re.dialect == .ecmascript and found.start == found.end) found.end + 1 else found.end;
+        const past = m.input.whole or (m.re.dialect == .ecmascript and found.start == found.end);
+        m.input.span.start = if (past) found.end + 1 else found.end;
         m.last_end = found.end;
     }
 
@@ -1236,7 +1248,7 @@ pub fn replace(re: *const Regex, c: *Cache, writer: *std.Io.Writer, haystack: []
     aegis.assert.invariant(groups.len == re.nfa.groups, "a group slice holds one span per group");
     var replaced: usize = 0;
     var last: usize = 0;
-    var it = re.findAll(c, haystack);
+    var it = re.findAll(c, haystack, .{});
     while (limit == null or replaced < limit.?) {
         if (!try it.nextCaptures(groups)) break;
         const m = groups[0].?;
@@ -1385,7 +1397,7 @@ pub const Piece = struct { text: ?[]const u8 };
 /// see what lies before it. Nothing is allocated; `groups` holds each match's groups.
 pub fn split(re: *const Regex, c: *Cache, haystack: []const u8, groups: []?Span, limit: ?usize) Splits {
     aegis.assert.invariant(groups.len == re.nfa.groups, "a group slice holds one span per group");
-    return .{ .re = re, .cache = c, .haystack = haystack, .groups = groups, .limit = limit, .matches = re.findAll(c, haystack) };
+    return .{ .re = re, .cache = c, .haystack = haystack, .groups = groups, .limit = limit, .matches = re.findAll(c, haystack, .{}) };
 }
 
 pub const Splits = struct {

@@ -21,13 +21,14 @@ pub const modules: []const gantry.NamedModule = &.{
     .{ .name = "kernels_x86_ssse3", .path = "src/kernels/x86_ssse3.zig" },
     .{ .name = "kernels_x86_avx2", .path = "src/kernels/x86_avx2.zig" },
     .{ .name = "kernels_arm_neon", .path = "src/kernels/arm_neon.zig" },
+    .{ .name = "spectra", .path = "src/spectra.zig", .from = "src/testing/mistakes.zig" },
 };
 
 const package_references = [_]gantry.rules.ReferenceRule{
     .{
         .name = "named dependencies",
         .unresolved_only = true,
-        .except_targets = &.{ "std", "aegis", "xenoglyph", "ladar", "kernels_teddy", "kernels_x86_ssse3", "kernels_x86_avx2", "kernels_arm_neon", "shakedown", "strand", "regex_suite", "v8_verdicts", "v8_replace", "teddy_job", "builtin" },
+        .except_targets = &.{ "std", "aegis", "xenoglyph", "ladar", "kernels_teddy", "kernels_x86_ssse3", "kernels_x86_avx2", "kernels_arm_neon", "shakedown", "strand", "regex_suite", "v8_verdicts", "v8_replace", "teddy_job", "test_programs", "builtin" },
     },
     .{ .name = "source siblings", .suffix = ".zig", .relative = true, .except_targets = &.{"src/**"} },
 };

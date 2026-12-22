@@ -11,6 +11,7 @@ test {
     _ = @import("nfa/compile_test.zig");
     _ = @import("regex_test.zig");
     _ = @import("set_test.zig");
+    _ = @import("mistakes_test.zig");
     _ = @import("automaton_test.zig");
     _ = @import("sweep_queries_test.zig");
     _ = @import("oracle_test.zig");

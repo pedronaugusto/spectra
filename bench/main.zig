@@ -109,7 +109,7 @@ fn search(r: Report, gpa: Allocator, text: []const u8) !void {
         var c = try re.cache(gpa);
         defer c.deinit();
         const t0 = r.now();
-        _ = try re.find(&c, .of(text));
+        _ = try re.find(&c, text, .{});
         const find_ns = nsBetween(t0, r.now());
         const t1 = r.now();
         const count = try countAll(&re, &c, text);
@@ -122,7 +122,7 @@ fn search(r: Report, gpa: Allocator, text: []const u8) !void {
 }
 
 noinline fn countAll(re: *const Regex, c: *Regex.Cache, text: []const u8) !usize {
-    var it = re.findAll(c, text);
+    var it = re.findAll(c, text, .{});
     var n: usize = 0;
     while (try it.next()) |_| n += 1;
     return n;
@@ -156,7 +156,7 @@ fn sets(r: Report, gpa: Allocator, a: Allocator, text: []const u8, n: usize) !vo
     var out = try set.patterns(gpa);
     defer out.deinit();
     const t0 = r.now();
-    _ = try set.matches(&c, .of(text), &out);
+    _ = try set.matches(&c, text, &out, .{});
     const name = try a.print("{d}-patterns", .{n});
     try r.line("set", name, "matches", nsBetween(t0, r.now()) / 1e6, "ms");
 }
@@ -171,7 +171,7 @@ fn lookaround(r: Report, gpa: Allocator, a: Allocator, text: []const u8, smoke: 
     const rounds: usize = if (smoke) 10 else 100_000;
     var matched: usize = 0;
     const t0 = r.now();
-    for (0..rounds) |i| matched += @intFromBool(try re.isMatch(&c, values[i % values.len]));
+    for (0..rounds) |i| matched += @intFromBool(try re.isMatch(&c, values[i % values.len], .{}));
     try r.line("lookaround", "zod-email", "is-match", nsBetween(t0, r.now()) / @as(f64, @floatFromInt(rounds)), "ns/value");
     try r.line("lookaround", "zod-email", "matched", @floatFromInt(matched), "values");
     var behind = try Regex.compile(gpa, "(?<=Baker )street", .{ .syntax = .{ .dialect = .ecmascript } });

@@ -22,7 +22,7 @@ test "a set says which patterns match, whether any does, and the leftmost-first 
     var out = try set.patterns(gpa);
     defer out.deinit();
 
-    try testing.expect(try set.matches(&cache, .of("xbaac"), &out));
+    try testing.expect(try set.matches(&cache, "xbaac", &out, .{}));
     try expect.equal(3, out.count());
     try testing.expect(out.contains(@fromBackingInt(0)) and out.contains(@fromBackingInt(1)) and out.contains(@fromBackingInt(2)));
     try testing.expect(!out.contains(@fromBackingInt(3)));
@@ -33,13 +33,13 @@ test "a set says which patterns match, whether any does, and the leftmost-first 
     while (it.next()) |p| : (seen += 1) try testing.expect(p.raw() < 3);
     try expect.equal(3, seen);
 
-    try testing.expect(try set.isMatch(&cache, .of("xbaac")));
-    try testing.expect(!try set.isMatch(&cache, .of("xyw")));
-    try testing.expect(!try set.matches(&cache, .of("xyw"), &out));
+    try testing.expect(try set.isMatch(&cache, "xbaac", .{}));
+    try testing.expect(!try set.isMatch(&cache, "xyw", .{}));
+    try testing.expect(!try set.matches(&cache, "xyw", &out, .{}));
     try expect.equal(0, out.count());
 
     // Leftmost first: "b" at 1 comes before "a+" at 2, whatever their order in the set.
-    const m = (try set.first(&cache, .of("xbaac"))).?;
+    const m = (try set.first(&cache, "xbaac", .{})).?;
     try expect.equal(Set.Span{ .start = 1, .end = 2 }, m.span);
     try expect.equal(1, set.pattern(m).raw());
     // At one start, the earlier pattern is preferred, as in an alternation.
@@ -48,7 +48,7 @@ test "a set says which patterns match, whether any does, and the leftmost-first 
     defer pair.deinit();
     var pair_cache = try pair.cache(gpa);
     defer pair_cache.deinit();
-    const ab = (try pair.first(&pair_cache, .of("ab"))).?;
+    const ab = (try pair.first(&pair_cache, "ab", .{})).?;
     try expect.equal(0, pair.pattern(ab).raw());
     try expect.equal(Set.Span{ .start = 0, .end = 2 }, ab.span);
 }
@@ -61,12 +61,12 @@ test "a whole search counts only a match that covers the span" {
     defer cache.deinit();
     var out = try set.patterns(gpa);
     defer out.deinit();
-    const whole: Set.Input = .{ .haystack = "ab", .span = .{ .start = 0, .end = 2 }, .whole = true };
-    try testing.expect(try set.matches(&cache, whole, &out));
+    const whole: Set.SearchOptions = .{ .anchored = .both };
+    try testing.expect(try set.matches(&cache, "ab", &out, whole));
     // "a|ab" covers "ab" by its second branch, though leftmost-first prefers the first.
     try testing.expect(!out.contains(@fromBackingInt(0)) and out.contains(@fromBackingInt(1)) and out.contains(@fromBackingInt(2)) and !out.contains(@fromBackingInt(3)));
     try expect.equal(Set.Cache.Path.lazy_dfa, cache.last);
-    const m = (try set.first(&cache, whole)).?;
+    const m = (try set.first(&cache, "ab", whole)).?;
     try expect.equal(1, set.pattern(m).raw());
     try expect.equal(Set.Span{ .start = 0, .end = 2 }, m.span);
     // Regex's whole search agrees.
@@ -74,9 +74,9 @@ test "a whole search counts only a match that covers the span" {
     defer re.deinit();
     var rc = try re.cache(gpa);
     defer rc.deinit();
-    try expect.equal(Regex.Span{ .start = 0, .end = 2 }, (try re.find(&rc, whole)).?);
+    try expect.equal(Regex.Span{ .start = 0, .end = 2 }, (try re.find(&rc, "ab", whole)).?);
     try expect.equal(Regex.Cache.Path.whole, rc.last);
-    try expect.equal(null, try re.find(&rc, .{ .haystack = "abc", .span = .{ .start = 0, .end = 3 }, .whole = true }));
+    try expect.equal(null, try re.find(&rc, "abc", whole));
 }
 
 test "a refused pattern is named by its index, and a set too large names none" {
@@ -133,23 +133,22 @@ fn sameOnEveryPath(a: std.mem.Allocator, ra: std.mem.Allocator, patterns: []cons
         defer cache.deinit();
         var out = try set.patterns(ra);
         defer out.deinit();
-        _ = try set.matches(&cache, .of(haystack), &out);
+        _ = try set.matches(&cache, haystack, &out, .{});
         countPath(cache.last);
         try testing.expect(out.bits.eql(want.bits));
-        const whole: Set.Input = .{ .haystack = haystack, .span = .{ .start = 0, .end = haystack.len }, .whole = true };
-        _ = try set.matches(&cache, whole, &out);
+        _ = try set.matches(&cache, haystack, &out, .{ .anchored = .both });
         countPath(cache.last);
         try testing.expect(out.bits.eql(want_whole.bits));
-        const m = try set.first(&cache, .of(haystack));
+        const m = try set.first(&cache, haystack, .{});
         countPath(cache.last);
         try expect.equal(want_first == null, m == null);
         if (m) |got| {
             try expect.equal(want_first.?.span, got.span);
             try expect.equal(first_index.?, set.pattern(got).raw());
         }
-        try expect.equal(want.count() > 0, try set.isMatch(&cache, .of(haystack)));
+        try expect.equal(want.count() > 0, try set.isMatch(&cache, haystack, .{}));
         countPath(cache.last);
-        _ = try set.matches(&cache, .of(long.items), &out);
+        _ = try set.matches(&cache, long.items, &out, .{});
         countPath(cache.last);
         if (long_want) |w| try testing.expect(out.bits.eql(w)) else long_want = try out.bits.clone(gpa);
     }
@@ -185,13 +184,12 @@ fn anySet(compiled: *Reused, case: *shakedown.Case) !void {
     defer out.deinit();
     var whole_out = try set.patterns(ra);
     defer whole_out.deinit();
-    const whole: Set.Input = .{ .haystack = haystack, .span = .{ .start = 0, .end = haystack.len }, .whole = true };
-    const any = try set.matches(&cache, .of(haystack), &out);
+    const any = try set.matches(&cache, haystack, &out, .{});
     countPath(cache.last);
-    _ = try set.matches(&cache, whole, &whole_out);
+    _ = try set.matches(&cache, haystack, &whole_out, .{ .anchored = .both });
     countPath(cache.last);
-    try expect.equal(any, try set.isMatch(&cache, .of(haystack)));
-    const set_first = try set.first(&cache, .of(haystack));
+    try expect.equal(any, try set.isMatch(&cache, haystack, .{}));
+    const set_first = try set.first(&cache, haystack, .{});
     countPath(cache.last);
     try sameOnEveryPath(a, ra, texts, syntax, haystack, &out, &whole_out, set_first, if (set_first) |m| set.pattern(m).raw() else null);
     reached.sets += 1;
@@ -207,8 +205,8 @@ fn anySet(compiled: *Reused, case: *shakedown.Case) !void {
         var rc = try re.cache(ra);
         defer rc.deinit();
         const pattern: Set.Pattern = @fromBackingInt(@as(u32, @intCast(i)));
-        try expect.equal(try re.isMatch(&rc, haystack), out.contains(pattern));
-        const covers = (try re.find(&rc, whole)) != null;
+        try expect.equal(try re.isMatch(&rc, haystack, .{}), out.contains(pattern));
+        const covers = (try re.find(&rc, haystack, .{ .anchored = .both })) != null;
         try expect.equal(covers, whole_out.contains(pattern));
         if (covers) reached.wholes += 1;
         top[i] = group;
@@ -229,8 +227,8 @@ fn anySet(compiled: *Reused, case: *shakedown.Case) !void {
     var rc = try re.cache(ra);
     defer rc.deinit();
     const groups = try a.alloc(?Regex.Span, re.captureCount());
-    const found = try set.first(&cache, .of(haystack));
-    if (!try re.captures(&rc, .of(haystack), groups)) {
+    const found = try set.first(&cache, haystack, .{});
+    if (!try re.captures(&rc, haystack, groups, .{})) {
         try expect.equal(null, found);
         return;
     }

@@ -152,6 +152,24 @@ fn spanOf(v: Value) ?Span {
     }
 }
 
+fn syntaxOf(t: Value) Syntax {
+    return .{
+        .unicode = flag(t, "unicode", true),
+        .utf8 = flag(t, "utf8", true),
+        .case_insensitive = flag(t, "case-insensitive", false),
+    };
+}
+
+fn haystackOf(a: std.mem.Allocator, t: Value) ![]const u8 {
+    const haystack = text(t, "haystack").?;
+    return if (flag(t, "unescape", false)) try unescape(a, haystack) else haystack;
+}
+
+/// Where a test searches: its bounds, and whether it is anchored.
+fn searchOf(t: Value) Regex.SearchOptions {
+    return .{ .span = if (field(t, "bounds")) |b| spanOf(b) else null, .anchored = if (flag(t, "anchored", false)) .start else .no };
+}
+
 /// regex-test's unescaping of a haystack: `\xNN`, `\n`, `\r`, `\t`, `\0` and `\\`.
 fn unescape(a: std.mem.Allocator, s: []const u8) ![]const u8 {
     var out: std.ArrayList(u8) = .empty;
@@ -225,13 +243,8 @@ fn runOne(compiled: *Reused, a: std.mem.Allocator, file: []const u8, t: Value, t
 /// Runs a test on one engine path: whether it agreed, the failure counted where not. A pattern
 /// the test expects refused is counted passed and not run again.
 fn runWith(compiled: *Reused, a: std.mem.Allocator, file: []const u8, name: []const u8, t: Value, pattern: []const u8, engines: Engines, tally: *Tally) !bool {
-    var haystack = text(t, "haystack").?;
-    if (flag(t, "unescape", false)) haystack = try unescape(a, haystack);
-    const syntax: Syntax = .{
-        .unicode = flag(t, "unicode", true),
-        .utf8 = flag(t, "utf8", true),
-        .case_insensitive = flag(t, "case-insensitive", false),
-    };
+    const haystack = try haystackOf(a, t);
+    const syntax = syntaxOf(t);
     var d: Regex.Diagnostics = .{};
     var limits: @import("Limits.zig") = .{ .repetition = .literal(100_000) };
     if (engines == .pikevm) {
@@ -267,14 +280,12 @@ fn runWith(compiled: *Reused, a: std.mem.Allocator, file: []const u8, name: []co
     var cache = try re.cache(ra);
     defer cache.deinit();
     const want = try expected(a, field(t, "matches").?.array);
-    var input: Regex.Input = .of(haystack);
-    if (field(t, "bounds")) |b| input.span = spanOf(b).?;
-    input.anchored = flag(t, "anchored", false);
+    const options = searchOf(t);
     const limit: usize = if (field(t, "match-limit")) |l| int(l) else std.math.maxInt(usize);
 
     // Is-match, over the whole haystack as regex asks it, when the test does not bound it.
-    if (input.span.start == 0 and input.span.end == haystack.len and !input.anchored) {
-        const got = (try re.isMatch(&cache, haystack));
+    if (options.anchored == .no and (options.span == null or std.meta.eql(options.span.?, Span{ .start = 0, .end = haystack.len }))) {
+        const got = (try re.isMatch(&cache, haystack, .{}));
         tally.count(cache.last);
         if (got != (want.matches.len > 0)) {
             std.debug.print("{s}/{s}: /{s}/ {t}: is-match {}\n", .{ file, name, pattern, engines, want.matches.len == 0 });
@@ -283,7 +294,7 @@ fn runWith(compiled: *Reused, a: std.mem.Allocator, file: []const u8, name: []co
         }
     }
     // Every match, then every match's groups.
-    var it = re.findAllIn(&cache, input);
+    var it = re.findAll(&cache, haystack, options);
     var k: usize = 0;
     while (k < limit) : (k += 1) {
         const found = (try it.next());
@@ -305,7 +316,7 @@ fn runWith(compiled: *Reused, a: std.mem.Allocator, file: []const u8, name: []co
         return false;
     }
     const groups = try a.alloc(?Span, re.captureCount());
-    var caps = re.findAllIn(&cache, input);
+    var caps = re.findAll(&cache, haystack, options);
     k = 0;
     while (k < limit and (try caps.nextCaptures(groups))) : (k += 1) {
         tally.count(cache.last);
@@ -373,13 +384,8 @@ fn runSet(compiled: *Reused, a: std.mem.Allocator, file: []const u8, name: []con
 }
 
 fn runSetWith(compiled: *Reused, a: std.mem.Allocator, file: []const u8, name: []const u8, t: Value, patterns: []const []const u8, kind: SetKind, engines: Engines, tally: *Tally) !bool {
-    var haystack = text(t, "haystack").?;
-    if (flag(t, "unescape", false)) haystack = try unescape(a, haystack);
-    const syntax: Syntax = .{
-        .unicode = flag(t, "unicode", true),
-        .utf8 = flag(t, "utf8", true),
-        .case_insensitive = flag(t, "case-insensitive", false),
-    };
+    const haystack = try haystackOf(a, t);
+    const syntax = syntaxOf(t);
     var limits: @import("Limits.zig") = .{ .repetition = .literal(100_000) };
     if (engines == .pikevm) limits.lazy_dfa = .fromRaw(0);
     var d: Regex.Diagnostics = .{};
@@ -400,9 +406,7 @@ fn runSetWith(compiled: *Reused, a: std.mem.Allocator, file: []const u8, name: [
     }
     var cache = try set.cache(ra);
     defer cache.deinit();
-    var input: Set.Input = .of(haystack);
-    if (field(t, "bounds")) |b| input.span = spanOf(b).?;
-    input.anchored = flag(t, "anchored", false);
+    const options = searchOf(t);
     const matches = field(t, "matches").?.array;
     switch (kind) {
         .matches => {
@@ -410,7 +414,7 @@ fn runSetWith(compiled: *Reused, a: std.mem.Allocator, file: []const u8, name: [
             for (matches) |m| want.set(idOf(m));
             var got = try set.patterns(testing.allocator);
             defer got.deinit();
-            _ = try set.matches(&cache, input, &got);
+            _ = try set.matches(&cache, haystack, &got, options);
             tally.countSet(cache.last);
             if (!got.bits.eql(want)) {
                 std.debug.print("{s}/{s}: {t}: matches {d} patterns, want {d}\n", .{ file, name, engines, got.count(), want.count() });
@@ -420,16 +424,16 @@ fn runSetWith(compiled: *Reused, a: std.mem.Allocator, file: []const u8, name: [
         },
         .first => {
             const limit: usize = if (field(t, "match-limit")) |l| int(l) else std.math.maxInt(usize);
-            var at = input;
+            var at: Span = options.span orelse .{ .start = 0, .end = haystack.len };
             var last_end: ?usize = null;
             var k: usize = 0;
-            while (k < limit and at.span.start <= at.span.end) : (k += 1) {
-                var found = try set.first(&cache, at);
+            while (k < limit and at.start <= at.end) : (k += 1) {
+                var found = try set.first(&cache, haystack, .{ .span = at, .anchored = options.anchored });
                 tally.countSet(cache.last);
                 if (found) |m| if (m.span.start == m.span.end and last_end == m.span.end) {
-                    if (at.span.start >= at.span.end) break;
-                    at.span.start += 1;
-                    found = try set.first(&cache, at);
+                    if (at.start >= at.end) break;
+                    at.start += 1;
+                    found = try set.first(&cache, haystack, .{ .span = at, .anchored = options.anchored });
                     tally.countSet(cache.last);
                 };
                 const m = found orelse break;
@@ -440,7 +444,7 @@ fn runSetWith(compiled: *Reused, a: std.mem.Allocator, file: []const u8, name: [
                     tally.failed += 1;
                     return false;
                 }
-                at.span.start = m.span.end;
+                at.start = m.span.end;
                 last_end = m.span.end;
             }
             if (k != @min(limit, matches.len)) {
@@ -516,4 +520,66 @@ test "regex's own test suite, through the Rust dialect" {
         .slots_backtrack_fell_back = 0,
         .slots_onepass = 919,
     }, tally);
+}
+
+/// What the searches below answered, so a change that empties them shows.
+const Agreed = struct { matched: usize = 0, unmatched: usize = 0 };
+
+/// `isMatch` as `find` answers, over the haystack, `bounds`, and the haystack with a byte off
+/// either end and its end alone, at each anchor. False where the pattern is refused.
+fn agrees(compiled: *Reused, pattern: []const u8, syntax: Syntax, haystack: []const u8, bounds: ?Span, agreed: *Agreed) !bool {
+    const ra = compiled.next();
+    var re = Regex.compile(ra, pattern, .{ .syntax = syntax, .limits = .{ .repetition = .literal(100_000) } }) catch |err| switch (err) {
+        error.OutOfMemory => return err,
+        error.Invalid, error.Unsupported, error.TooLarge => return false,
+    };
+    defer re.deinit();
+    var cache = try re.cache(ra);
+    defer cache.deinit();
+    const n = haystack.len;
+    const spans = [_]?Span{ null, bounds, .{ .start = @min(1, n), .end = n }, .{ .start = 0, .end = n -| 1 }, .{ .start = n, .end = n } };
+    const anchors = [_]Regex.SearchOptions{ .{}, .{ .anchored = .start }, .{ .anchored = .both } };
+    for (spans) |span| for (anchors) |anchor| {
+        var options = anchor;
+        options.span = span;
+        errdefer std.debug.print("/{s}/ on {any} {any}\n", .{ pattern, haystack, options });
+        const matched = try re.isMatch(&cache, haystack, options);
+        try expect.equal(try re.find(&cache, haystack, options) != null, matched);
+        if (matched) agreed.matched += 1 else agreed.unmatched += 1;
+    };
+    return true;
+}
+
+test "a spanned isMatch agrees with find" {
+    var compiled: Reused = .init(testing.allocator);
+    defer compiled.deinit();
+    var agreed: Agreed = .{};
+    for (regex_suite.files) |file| {
+        var state: std.heap.ArenaAllocator = .init(testing.allocator);
+        defer state.deinit();
+        const a = state.allocator();
+        const doc = try strand.toml.parseLeaky(Value, a, file.bytes, .{});
+        const tests = (doc.get("test") orelse continue).array;
+        for (tests) |t| {
+            const pattern: []const u8 = switch (field(t, "regex").?) {
+                .string => |s| s,
+                .array => |list| if (list.len == 1) list[0].string else continue,
+                else => unreachable,
+            };
+            _ = try agrees(&compiled, pattern, syntaxOf(t), try haystackOf(a, t), searchOf(t).span, &agreed);
+        }
+    }
+    errdefer std.debug.print("{any}\n", .{agreed});
+    try testing.expect(agreed.matched > 1000 and agreed.unmatched > 1000);
+
+    // Lookaround, which regex has none of: is-match of the whole haystack is a scan of its own,
+    // which a span or an anchor must not take. The last pattern reads five stored rows.
+    var looked: Agreed = .{};
+    const patterns = [_][]const u8{ "a(?=b)", "(?<=a)b", "(?!^)b", "(?<!a)b|^c", "(?<=(?=a)a)b$", "a|a(?=b)b", "(?=a)(?=\\w)(?=[a-z])(?!b)(?!c)a" };
+    const haystacks = [_][]const u8{ "", "ab", "abc", "bab", "cab", "aab", "xaxb" };
+    for (patterns) |pattern| for (haystacks) |haystack| {
+        try testing.expect(try agrees(&compiled, pattern, .{ .dialect = .ecmascript }, haystack, .{ .start = 0, .end = haystack.len / 2 }, &looked));
+    };
+    errdefer std.debug.print("{any}\n", .{looked});
+    try testing.expect(looked.matched > 50 and looked.unmatched > 50);
 }

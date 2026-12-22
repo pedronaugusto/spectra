@@ -29,6 +29,15 @@ pub const Span = struct {
     }
 };
 
+/// Where a caller's search looks, and what it holds a match to.
+pub const SearchOptions = struct {
+    /// The part searched; assertions still see the whole haystack. Null: all of it. Checked in
+    /// every build: it lies inside the haystack.
+    span: ?Span = null,
+    /// `start`: a match begins where the span does. `both`: it covers the span.
+    anchored: enum { no, start, both } = .no,
+};
+
 /// What a search reads: a span of the haystack, and whether a match must start where it does.
 /// Assertions see the whole haystack.
 pub const Input = struct {
@@ -48,6 +57,13 @@ pub const Input = struct {
 
     pub fn of(haystack: []const u8) Input {
         return .{ .haystack = haystack, .span = .{ .start = 0, .end = haystack.len } };
+    }
+
+    /// What a caller's search of `haystack` reads.
+    pub fn from(haystack: []const u8, options: SearchOptions) Input {
+        const span: Span = options.span orelse .{ .start = 0, .end = haystack.len };
+        aegis.assert.invariant(span.start <= span.end and span.end <= haystack.len, "a search's span lies inside the haystack");
+        return .{ .haystack = haystack, .span = span, .anchored = options.anchored == .start, .whole = options.anchored == .both };
     }
 };
 

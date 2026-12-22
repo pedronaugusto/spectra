@@ -296,12 +296,12 @@ fn check(compiled: *Reused, pattern: []const u8, syntax: Syntax, text: []const u
     // The text, and the text with a byte off either end.
     const spans = [_][2]usize{ .{ 0, text.len }, .{ @min(1, text.len), text.len }, .{ 0, text.len -| 1 } };
     for (spans) |sp| for ([_]bool{ false, true }) |anchored| {
-        const input: Regex.Input = .{ .haystack = text, .span = .{ .start = sp[0], .end = sp[1] }, .anchored = anchored };
+        const options: Regex.SearchOptions = .{ .span = .{ .start = sp[0], .end = sp[1] }, .anchored = if (anchored) .start else .no };
         const want = try backtrack.search(gpa, &re.nfa, text, .{ .start = sp[0], .end = sp[1] }, anchored, slots);
         tally.searches += 1;
-        const found = try re.captures(&c, input, groups);
+        const found = try re.captures(&c, text, groups, options);
         try expect.equal(want != null, found);
-        try expect.equal(found, try alone.captures(&ac, input, alone_groups));
+        try expect.equal(found, try alone.captures(&ac, text, alone_groups, options));
         if (want) |end| {
             tally.matched += 1;
             try expect.equal(end, groups[0].?.end);
@@ -311,8 +311,8 @@ fn check(compiled: *Reused, pattern: []const u8, syntax: Syntax, text: []const u
             }
             try expect.equalSlices(?Regex.Span, groups, alone_groups);
         }
-        try expect.equal(want, if (try re.find(&c, input)) |m| m.end else null);
-        if (sp[0] == 0 and sp[1] == text.len and !anchored) try expect.equal(want != null, try re.isMatch(&c, text));
+        try expect.equal(want, if (try re.find(&c, text, options)) |m| m.end else null);
+        if (sp[0] == 0 and sp[1] == text.len and !anchored) try expect.equal(want != null, try re.isMatch(&c, text, .{}));
     };
 }
 

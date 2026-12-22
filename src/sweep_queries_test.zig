@@ -11,7 +11,7 @@ const expect = @import("shakedown").expect;
 const gpa = testing.allocator;
 
 /// Globs, as sweep would translate them: `*` is `[^/]*`, `**/` is `(?:.*/)?`, a trailing `/**`
-/// is `/.*`, and a glob matches a whole subject (`Input.whole`, no anchors written).
+/// is `/.*`, and a glob matches a whole subject (`SearchOptions.anchored` of `both`, no anchors written).
 const globs = [_]struct { glob: []const u8, regex: []const u8 }{
     .{ .glob = "*.zig", .regex = "[^/]*\\.zig" },
     .{ .glob = "src/**", .regex = "src/.*" },
@@ -27,28 +27,26 @@ const Queries = struct {
     auto: Automaton,
     walk: *Automaton.Cache,
 
-    fn whole(subject: []const u8) Set.Input {
-        return .{ .haystack = subject, .span = .{ .start = 0, .end = subject.len }, .whole = true };
-    }
+    const whole: Set.SearchOptions = .{ .anchored = .both };
 
     /// sweep's `any`: whether any entry matches.
     fn any(q: Queries, subject: []const u8) !bool {
-        return q.set.isMatch(q.cache, whole(subject));
+        return q.set.isMatch(q.cache, subject, whole);
     }
 
     /// sweep's `first`, `last` and `all`: one `matches`, then the bits.
     fn first(q: Queries, subject: []const u8) !?u32 {
-        _ = try q.set.matches(q.cache, whole(subject), q.out);
+        _ = try q.set.matches(q.cache, subject, q.out, whole);
         return if (q.out.first()) |p| p.raw() else null;
     }
 
     fn last(q: Queries, subject: []const u8) !?u32 {
-        _ = try q.set.matches(q.cache, whole(subject), q.out);
+        _ = try q.set.matches(q.cache, subject, q.out, whole);
         return if (q.out.last()) |p| p.raw() else null;
     }
 
     fn all(q: Queries, a: std.mem.Allocator, subject: []const u8) ![]const u32 {
-        _ = try q.set.matches(q.cache, whole(subject), q.out);
+        _ = try q.set.matches(q.cache, subject, q.out, whole);
         var list: std.ArrayList(u32) = .empty;
         var it = q.out.iterator();
         while (it.next()) |p| try list.append(a, p.raw());
@@ -165,7 +163,7 @@ test "sweep's five set queries are a few calls each on spectra's sets and steppi
             const prefix = subject[0..step.end];
             var want: ?u32 = null;
             for (&alone, &caches, 0..) |*re, *rc, i| {
-                if ((try re.find(rc, Queries.whole(prefix))) != null) want = @intCast(i);
+                if (try re.isMatch(rc, prefix, Queries.whole)) want = @intCast(i);
             }
             try expect.equal(want, step.last);
             try expect.equal(want, try q.last(prefix));

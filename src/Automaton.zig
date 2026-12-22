@@ -21,10 +21,9 @@
 //!    costs at most eleven times its steps. A re-walk that is itself `Stale`, or a count past ten
 //!    times, means the walk does not fit the store: go to 2.
 //! 2. On `GaveUp` (or from 1), answer with the whole-string searches. "The bytes so far match" is
-//!    `find(cache, .{ .haystack = path, .span = .{ .start = 0, .end = path.len }, .whole = true })`
-//!    not null, or for a set `matches` with that input, which says which patterns. `isDead` has no
-//!    search twin: stop pruning and treat every state as live, which changes no answer, only the
-//!    work saved. Each search is linear in the path.
+//!    `isMatch(cache, path, .{ .anchored = .both })`, or for a set `matches` with those options,
+//!    which says which patterns. `isDead` has no search twin: stop pruning and treat every state
+//!    as live, which changes no answer, only the work saved. Each search is linear in the path.
 const Automaton = @This();
 const std = @import("std");
 const aegis = @import("aegis");

@@ -343,30 +343,30 @@ fn run(case: Case, tally: *Tally) !void {
     const h = case.haystack;
     switch (case.expect) {
         .groups => |want| {
-            try testing.expect(try r.captures(&c, .of(h), groups));
+            try testing.expect(try r.captures(&c, h, groups, .{}));
             try expectTexts(want.texts, h, groups);
             if (want.at) |at| try expect.equal(at, groups[0].?.start);
-            try testing.expect(try r.isMatch(&c, h));
+            try testing.expect(try r.isMatch(&c, h, .{}));
         },
         .none => {
-            try testing.expect(!try r.captures(&c, .of(h), groups));
-            try testing.expect(!try r.isMatch(&c, h));
+            try testing.expect(!try r.captures(&c, h, groups, .{}));
+            try testing.expect(!try r.isMatch(&c, h, .{}));
         },
-        .any => |want| try expect.equal(want, try r.isMatch(&c, h)),
+        .any => |want| try expect.equal(want, try r.isMatch(&c, h, .{})),
         .matches => |want| {
-            var it = r.findAll(&c, h);
+            var it = r.findAll(&c, h, .{});
             for (want) |w| try testing.expectEqualStrings(w, text(h, try it.next()).?);
             try expect.equal(null, try it.next());
         },
         .execs => |want| {
-            var it = r.findAll(&c, h);
+            var it = r.findAll(&c, h, .{});
             for (want) |w| {
                 try testing.expect(try it.nextCaptures(groups));
                 try expectTexts(w, h, groups);
             }
         },
         .named => |want| {
-            try testing.expect(try r.captures(&c, .of(h), groups));
+            try testing.expect(try r.captures(&c, h, groups, .{}));
             const index = r.captureIndex(want.name).?;
             try testing.expectEqualStrings(want.text, text(h, groups[index]).?);
         },

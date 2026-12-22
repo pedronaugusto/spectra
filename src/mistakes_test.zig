@@ -1,0 +1,23 @@
+//! The calls that are a caller's mistake, stopped in every build: each made by a program of its
+//! own (`testing/mistakes.zig`), which must say why it stopped.
+const std = @import("std");
+const programs = @import("test_programs");
+const expect = @import("shakedown").expect;
+const testing = std.testing;
+
+fn stops(mistake: []const u8, why: []const u8) !void {
+    const result = try std.process.run(testing.allocator, testing.io, .{ .argv = &.{ programs.mistakes, mistake } });
+    defer testing.allocator.free(result.stdout);
+    defer testing.allocator.free(result.stderr);
+    errdefer std.debug.print("{s}: {any}: {s}\n", .{ mistake, result.term, result.stderr });
+    try expect.equal(std.process.Child.Term{ .exited = 100 }, result.term);
+    try testing.expectEqualStrings(why, result.stderr);
+}
+
+test "a span outside the haystack is refused" {
+    const mistakes = [_][]const u8{
+        "span_is_match", "span_find",         "span_backward",    "span_captures",
+        "span_find_all", "span_set_is_match", "span_set_matches", "span_set_first",
+    };
+    for (mistakes) |mistake| try stops(mistake, "a search's span lies inside the haystack");
+}
