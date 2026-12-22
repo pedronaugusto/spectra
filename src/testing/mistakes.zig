@@ -26,6 +26,24 @@ const Mistake = enum {
     span_set_is_match,
     span_set_matches,
     span_set_first,
+    iteration_find,
+    iteration_is_match,
+    iteration_captures,
+    iteration_other,
+    iteration_split,
+    iteration_split_groups,
+    iteration_replace,
+};
+
+/// A replacement that searches on the cache the matches it replaces come from.
+const Searching = struct {
+    re: *const Regex,
+    cache: *Regex.Cache,
+
+    fn write(context: ?*anyopaque, haystack: []const u8, _: Regex.Groups, _: *std.Io.Writer) std.Io.Writer.Error!void {
+        const s: *Searching = @ptrCast(@alignCast(context.?));
+        _ = s.re.find(s.cache, haystack, .{}) catch return error.WriteFailed;
+    }
 };
 
 pub fn main(init: std.process.Init) !void {
@@ -42,17 +60,61 @@ pub fn main(init: std.process.Init) !void {
     defer set_cache.deinit();
     var matched = try set.patterns(init.gpa);
     defer matched.deinit();
-    var groups: [2]?Regex.Span = undefined;
+    var ecma = try Regex.compile(init.gpa, "(a)b", .{ .syntax = .{ .dialect = .ecmascript } });
+    defer ecma.deinit();
+    var ecma_cache = try ecma.cache(init.gpa);
+    defer ecma_cache.deinit();
+    var ecma_split = ecma.split(&ecma_cache, "abab", .{});
+    var split = re.split(&cache, "abab", .{});
+    var each = re.findAll(&cache, "abab", .{});
+    var other = re.findAll(&cache, "abab", .{});
     const past: Regex.SearchOptions = .{ .span = .{ .start = 1, .end = 4 } };
     switch (mistake) {
         .span_is_match => _ = try re.isMatch(&cache, "abc", past),
         .span_find => _ = try re.find(&cache, "abc", past),
         .span_backward => _ = try re.find(&cache, "abc", .{ .span = .{ .start = 2, .end = 1 } }),
-        .span_captures => _ = try re.captures(&cache, "abc", &groups, past),
+        .span_captures => _ = try re.captures(&cache, "abc", past),
         // Refused where it is given, before a match is asked for.
         .span_find_all => _ = re.findAll(&cache, "abc", past),
         .span_set_is_match => _ = try set.isMatch(&set_cache, "abc", past),
         .span_set_matches => _ = try set.matches(&set_cache, "abc", &matched, past),
         .span_set_first => _ = try set.first(&set_cache, "abc", past),
+        .iteration_find => {
+            _ = try each.next();
+            _ = try re.find(&cache, "abc", .{});
+            _ = try each.next();
+        },
+        .iteration_is_match => {
+            _ = try each.next();
+            _ = try re.isMatch(&cache, "abc", .{});
+            _ = try each.next();
+        },
+        .iteration_captures => {
+            _ = try each.nextCaptures();
+            _ = try re.captures(&cache, "abc", .{});
+            _ = try each.nextCaptures();
+        },
+        // The second begins, and the first goes on.
+        .iteration_other => {
+            _ = try each.next();
+            _ = try other.next();
+            _ = try each.next();
+        },
+        .iteration_split => {
+            _ = try split.next();
+            _ = try re.find(&cache, "abc", .{});
+            _ = try split.next();
+        },
+        // The next piece is the first match's group, which the search replaced.
+        .iteration_split_groups => {
+            _ = try ecma_split.next();
+            _ = try ecma.captures(&ecma_cache, "xab", .{});
+            _ = try ecma_split.next();
+        },
+        .iteration_replace => {
+            var searching: Searching = .{ .re = &re, .cache = &cache };
+            var out: std.Io.Writer.Discarding = .init(&.{});
+            _ = try re.replace(&cache, &out.writer, "abab", .{ .call = .{ .context = &searching, .write = Searching.write } }, .{});
+        },
     }
 }

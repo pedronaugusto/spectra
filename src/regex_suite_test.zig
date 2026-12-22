@@ -315,10 +315,10 @@ fn runWith(compiled: *Reused, a: std.mem.Allocator, file: []const u8, name: []co
         tally.failed += 1;
         return false;
     }
-    const groups = try a.alloc(?Span, re.captureCount());
     var caps = re.findAll(&cache, haystack, options);
     k = 0;
-    while (k < limit and (try caps.nextCaptures(groups))) : (k += 1) {
+    while (k < limit) : (k += 1) {
+        const groups = try caps.nextCaptures() orelse break;
         tally.count(cache.last);
         switch (cache.last_slots) {
             .pikevm => tally.slots_pikevm += 1,

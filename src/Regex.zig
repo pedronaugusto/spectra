@@ -39,6 +39,9 @@ const oracle = @import("oracle.zig");
 pub const Span = pikevm.Span;
 pub const SearchOptions = pikevm.SearchOptions;
 const Input = pikevm.Input;
+/// A match's groups by number, the whole match first; null where one took no part. They live in
+/// the cache, until its next search or its `deinit`.
+pub const Groups = []const ?Span;
 pub const Diagnostics = diagnostic_zig.Diagnostics;
 
 gpa: Allocator,
@@ -462,11 +465,14 @@ fn cacheBytesOf(nfa: *const Nfa, dfa: ?*const lazy.Dfa, reverse: ?*const lazy.Df
     const lazy_bytes = if (dfa) |d| d.bytes() else 0;
     const reverse_bytes = (if (reverse) |d| d.bytes() else 0) + (if (inner) |d| d.bytes() else 0);
     const back_bytes = if (backtracker) |b| b.bytes() else 0;
+    const group_bytes = std.math.mul(usize, nfa.groups, @sizeOf(?Span)) catch return null;
     const dfas = std.math.add(usize, lazy_bytes, reverse_bytes) catch return null;
-    return std.math.add(usize, pike, std.math.add(usize, dfas, back_bytes) catch return null) catch null;
+    const engines_bytes = std.math.add(usize, pike, std.math.add(usize, dfas, back_bytes) catch return null) catch return null;
+    return std.math.add(usize, engines_bytes, group_bytes) catch null;
 }
 
-/// The bytes a `Cache` of this pattern allocates, every engine's: what `Limits.cache` bounded.
+/// The bytes a `Cache` of this pattern allocates, every engine's and its groups': what
+/// `Limits.cache` bounded.
 pub fn cacheBytes(re: *const Regex) usize {
     return re.cacheBytesChecked().?;
 }
@@ -538,11 +544,17 @@ pub fn deinit(re: *Regex) void {
     re.* = undefined;
 }
 
-/// What one task's searches of this pattern need, allocated once.
+/// What one task's searches of this pattern need, allocated once. It serves one iteration at a
+/// time: a search begun on it ends every `Matches` and `Splits` begun before.
 pub const Cache = struct {
     /// Private: the allocator `cache` took, which `deinit` frees with.
     gpa: Allocator,
     pike: pikevm.Cache,
+    /// The last match's groups, where a search asked for them.
+    groups: []?Span,
+    /// Raised by every search: an iteration takes its own at its first step and holds the cache
+    /// to it at each one after, since another search replaces the rows and the groups it reads.
+    generation: u64 = 0,
     lazy: ?lazy.Cache,
     reverse: ?lazy.Cache,
     back: ?backtrack.Cache,
@@ -644,6 +656,7 @@ pub const Cache = struct {
     pub fn deinit(c: *Cache) void {
         const gpa = c.gpa;
         c.pike.deinit(gpa);
+        gpa.free(c.groups);
         if (c.lazy) |*l| l.deinit(gpa);
         if (c.reverse) |*r| r.deinit(gpa);
         if (c.back) |*b| b.deinit(gpa);
@@ -659,11 +672,19 @@ pub const Cache = struct {
         if (c.look_row_lazy.len > 0) gpa.free(c.look_row_lazy);
         if (c.look_match_lazy) |*l| l.deinit(gpa);
     }
+
+    /// The iteration that began at `generation` is still the cache's last search.
+    fn serves(c: *const Cache, generation: u64) void {
+        aegis.assert.invariant(c.generation == generation, "a cache serves one iteration at a time");
+    }
 };
 
 pub fn cache(re: *const Regex, gpa: Allocator) Allocator.Error!Cache {
     var pike: pikevm.Cache = try .init(gpa, &re.nfa);
     errdefer pike.deinit(gpa);
+    const groups = try gpa.alloc(?Span, re.nfa.groups);
+    errdefer gpa.free(groups);
+    @memset(groups, null);
     var forward: ?lazy.Cache = if (re.dfa) |*d| try lazy.Cache.init(gpa, d) else null;
     errdefer if (forward) |*f| f.deinit(gpa);
     var reverse: ?lazy.Cache = if (re.reverse) |*r| try lazy.Cache.init(gpa, &r.dfa) else null;
@@ -718,6 +739,7 @@ pub fn cache(re: *const Regex, gpa: Allocator) Allocator.Error!Cache {
     return .{
         .gpa = gpa,
         .pike = pike,
+        .groups = groups,
         .lazy = forward,
         .reverse = reverse,
         .back = back,
@@ -903,6 +925,7 @@ pub const Search = enum { is_match, find, captures, find_all };
 /// `SearchError` says, never otherwise.
 pub fn isMatch(re: *const Regex, c: *Cache, haystack: []const u8, options: SearchOptions) SearchError!bool {
     var input: Input = .from(haystack, options);
+    c.generation += 1;
     if (re.look) |*l| {
         // That scan reads the whole haystack for a match anywhere; a span or an anchor is `find`'s.
         if (options.span == null and options.anchored == .no) return re.isMatchLook(l, c, haystack);
@@ -923,6 +946,7 @@ pub fn isMatch(re: *const Regex, c: *Cache, haystack: []const u8, options: Searc
 /// `SearchError` says, never otherwise.
 pub fn find(re: *const Regex, c: *Cache, haystack: []const u8, options: SearchOptions) SearchError!?Span {
     const input: Input = .from(haystack, options);
+    c.generation += 1;
     try re.rows(c, haystack, .one);
     return re.findSpan(c, input);
 }
@@ -1105,23 +1129,23 @@ fn slotted(re: *const Regex, c: *Cache, input: Input, slots: []?usize) ?usize {
     return pikevm.search(&re.nfa, &c.pike, input, slots);
 }
 
-/// The leftmost-first match with each group's span in `out`, null where a group took no part.
-/// `out.len == captureCount()` is the caller's contract. Where the lazy DFAs found the match,
-/// the one-pass DFA, the backtracker or the PikeVM searches it alone, anchored at its start: the
-/// preferred match from there ends where they said, so its captures are the leftmost-first
-/// match's. `error.HaystackTooLong` only as `SearchError` says, never otherwise.
-pub fn captures(re: *const Regex, c: *Cache, haystack: []const u8, out: []?Span, options: SearchOptions) SearchError!bool {
+/// The groups of the leftmost-first match where `options` look in `haystack`, `captureCount()`
+/// of them. They live in the cache until its next search or its `deinit`. Where the lazy DFAs
+/// found the match, the one-pass DFA, the backtracker or the PikeVM searches it alone, anchored
+/// at its start: the preferred match from there ends where they said, so its captures are the
+/// leftmost-first match's. `error.HaystackTooLong` only as `SearchError` says, never otherwise.
+pub fn captures(re: *const Regex, c: *Cache, haystack: []const u8, options: SearchOptions) SearchError!?Groups {
     const input: Input = .from(haystack, options);
+    c.generation += 1;
     try re.rows(c, haystack, .one);
-    return re.capturesOf(c, input, out);
+    return re.capturesOf(c, input);
 }
 
-fn capturesOf(re: *const Regex, c: *Cache, input: Input, out: []?Span) bool {
-    aegis.assert.invariant(out.len == re.nfa.groups, "a capture slice holds one span per group");
+fn capturesOf(re: *const Regex, c: *Cache, input: Input) ?Groups {
     const slots = c.pike.slots;
     const located = re.locate(c, input);
     const cut = switch (located) {
-        .none => return false,
+        .none => return null,
         .span => |span| blk: {
             var only = input;
             only.span = span;
@@ -1135,14 +1159,14 @@ fn capturesOf(re: *const Regex, c: *Cache, input: Input, out: []?Span) bool {
         break :blk onepass_mod.search(d, cut, slots);
     } else re.slotted(c, cut, slots) else re.slotted(c, cut, slots)) orelse {
         aegis.assert.invariant(located != .span, "the match the lazy DFAs found is found again");
-        return false;
+        return null;
     };
     if (located == .span) aegis.assert.invariant(end == located.span.end and slots[0].? == located.span.start, "the match found again is the one the lazy DFAs found");
     if (re.look != null) re.rebuild(c, input.haystack, slots);
-    for (out, 0..) |*span, g| {
+    for (c.groups, 0..) |*span, g| {
         span.* = if (slots[2 * g]) |start| .{ .start = start, .end = slots[2 * g + 1].? } else null;
     }
-    return true;
+    return c.groups;
 }
 
 /// Every match in turn, leftmost first and apart, as the pattern's dialect iterates: in Rust's,
@@ -1152,6 +1176,9 @@ fn capturesOf(re: *const Regex, c: *Cache, input: Input, out: []?Span) bool {
 /// Each search runs over the whole haystack from its start, so assertions see before it. With
 /// `options.anchored` of `start`, each match starts where the one before ended; of `both`, there
 /// is one match at most, the span's.
+///
+/// The cache serves one iteration at a time: once another search begins on it, taking the next
+/// match is refused, in every build. A search inside the loop takes a cache of its own.
 ///
 /// Each search is linear, and each starts where the last match ended, so the iteration is linear
 /// where each search stops near its match: over many matches and near misses alike. It is not
@@ -1169,13 +1196,15 @@ pub const Matches = struct {
     cache: *Cache,
     input: Input,
     last_end: ?usize = null,
-    /// Lookaround's rows are built once for the haystack, before the first match.
-    rows: bool = false,
+    /// The cache's when lookaround's rows were built for the haystack: once, before the first
+    /// match.
+    generation: ?u64 = null,
 
     fn prepare(m: *Matches) SearchError!void {
-        if (m.rows) return;
+        if (m.generation) |g| return m.cache.serves(g);
+        m.cache.generation += 1;
         try m.re.rows(m.cache, m.input.haystack, .all);
-        m.rows = true;
+        m.generation = m.cache.generation;
     }
 
     /// The next match. `error.HaystackTooLong` only as `SearchError` says, never otherwise.
@@ -1202,19 +1231,21 @@ pub const Matches = struct {
         m.last_end = found.end;
     }
 
-    /// The next match as `next` finds it, with each group's span in `out`.
-    /// `error.HaystackTooLong` only as `SearchError` says, never otherwise.
-    pub fn nextCaptures(m: *Matches, out: []?Span) SearchError!bool {
+    /// The groups of the next match, the one `next` finds. They live in the cache until the
+    /// match after it is asked for, or another search. `error.HaystackTooLong` only as
+    /// `SearchError` says, never otherwise.
+    pub fn nextCaptures(m: *Matches) SearchError!?Groups {
         try m.prepare();
-        if (m.input.span.start > m.input.span.end) return false;
-        if (!m.re.capturesOf(m.cache, m.input, out)) return false;
-        if (m.re.dialect == .rust and out[0].?.start == out[0].?.end and m.last_end == out[0].?.end) {
-            if (m.input.span.start >= m.input.span.end) return false;
+        if (m.input.span.start > m.input.span.end) return null;
+        var groups = m.re.capturesOf(m.cache, m.input) orelse return null;
+        const found = groups[0].?;
+        if (m.re.dialect == .rust and found.start == found.end and m.last_end == found.end) {
+            if (m.input.span.start >= m.input.span.end) return null;
             m.input.span.start += 1;
-            if (!m.re.capturesOf(m.cache, m.input, out)) return false;
+            groups = m.re.capturesOf(m.cache, m.input) orelse return null;
         }
-        m.moveOn(out[0].?);
-        return true;
+        m.moveOn(groups[0].?);
+        return groups;
     }
 };
 
@@ -1233,24 +1264,28 @@ pub const Replacement = union(enum) {
 
     pub const Call = struct {
         context: ?*anyopaque,
-        write: *const fn (context: ?*anyopaque, haystack: []const u8, groups: []const ?Span, writer: *std.Io.Writer) std.Io.Writer.Error!void,
+        write: *const fn (context: ?*anyopaque, haystack: []const u8, groups: Groups, writer: *std.Io.Writer) std.Io.Writer.Error!void,
     };
 };
 
+pub const ReplaceOptions = struct {
+    /// Only the first this many matches: 0 replaces none (unlike regex's `replacen`, which reads
+    /// it as all). Null: every match.
+    limit: ?usize = null,
+};
+
 /// `haystack` written to `writer` with each match replaced as `with` says, and how many were
-/// replaced: every match where `limit` is null, none where it is 0 (unlike regex's `replacen`,
-/// which reads 0 as all), else the first `limit`. Matches come as `findAll` gives them, each
-/// search over the whole haystack from where the last match ended, so a lookbehind and `\b` see
-/// what lies before it. Nothing is allocated: `groups` (`captureCount()` spans, the caller's
-/// contract, checked in every build) holds each match's groups, and the writer is the caller's.
-/// `error.HaystackTooLong` only as `SearchError` says; otherwise only the writer's errors.
-pub fn replace(re: *const Regex, c: *Cache, writer: *std.Io.Writer, haystack: []const u8, with: Replacement, groups: []?Span, limit: ?usize) (SearchError || std.Io.Writer.Error)!usize {
-    aegis.assert.invariant(groups.len == re.nfa.groups, "a group slice holds one span per group");
+/// replaced. Matches come as `findAll` gives them, each search over the whole haystack from
+/// where the last match ended, so a lookbehind and `\b` see what lies before it. Nothing is
+/// allocated: each match's groups are the cache's, and the writer is the caller's. A function
+/// that searches takes another cache than `c`. `error.HaystackTooLong` only as `SearchError`
+/// says; otherwise only the writer's errors.
+pub fn replace(re: *const Regex, c: *Cache, writer: *std.Io.Writer, haystack: []const u8, with: Replacement, options: ReplaceOptions) (SearchError || std.Io.Writer.Error)!usize {
     var replaced: usize = 0;
     var last: usize = 0;
     var it = re.findAll(c, haystack, .{});
-    while (limit == null or replaced < limit.?) {
-        if (!try it.nextCaptures(groups)) break;
+    while (options.limit == null or replaced < options.limit.?) {
+        const groups = try it.nextCaptures() orelse break;
         const m = groups[0].?;
         try writer.writeAll(haystack[last..m.start]);
         switch (with) {
@@ -1270,7 +1305,7 @@ pub fn replace(re: *const Regex, c: *Cache, writer: *std.Io.Writer, haystack: []
 /// or ECMA-262's GetSubstitution: `$$`, `$&`, `` $` ``, `$'`, `$n` and `$nn` (two digits where
 /// they name a group, else one), `$<name>` where the pattern names groups; anything else as it
 /// stands.
-pub fn expand(re: *const Regex, writer: *std.Io.Writer, template: []const u8, haystack: []const u8, groups: []const ?Span) std.Io.Writer.Error!void {
+pub fn expand(re: *const Regex, writer: *std.Io.Writer, template: []const u8, haystack: []const u8, groups: Groups) std.Io.Writer.Error!void {
     var i: usize = 0;
     while (i < template.len) {
         const dollar = std.mem.findScalarPos(u8, template, i, '$') orelse {
@@ -1285,7 +1320,7 @@ pub fn expand(re: *const Regex, writer: *std.Io.Writer, template: []const u8, ha
     }
 }
 
-fn writeGroup(writer: *std.Io.Writer, haystack: []const u8, groups: []const ?Span, index: usize) std.Io.Writer.Error!void {
+fn writeGroup(writer: *std.Io.Writer, haystack: []const u8, groups: Groups, index: usize) std.Io.Writer.Error!void {
     if (index >= groups.len) return;
     const span = groups[index] orelse return;
     try writer.writeAll(haystack[span.start..span.end]);
@@ -1296,7 +1331,7 @@ fn isNameByte(b: u8) bool {
 }
 
 /// Rust's reference at `template[at]` (a `$`): where reading goes on after it.
-fn expandRust(re: *const Regex, writer: *std.Io.Writer, template: []const u8, at: usize, haystack: []const u8, groups: []const ?Span) std.Io.Writer.Error!usize {
+fn expandRust(re: *const Regex, writer: *std.Io.Writer, template: []const u8, at: usize, haystack: []const u8, groups: Groups) std.Io.Writer.Error!usize {
     const rest = template[at + 1 ..];
     if (rest.len > 0 and rest[0] == '$') {
         try writer.writeByte('$');
@@ -1327,7 +1362,7 @@ fn expandRust(re: *const Regex, writer: *std.Io.Writer, template: []const u8, at
 }
 
 /// ECMA-262's GetSubstitution for the reference at `template[at]` (a `$`).
-fn expandEcma(re: *const Regex, writer: *std.Io.Writer, template: []const u8, at: usize, haystack: []const u8, groups: []const ?Span) std.Io.Writer.Error!usize {
+fn expandEcma(re: *const Regex, writer: *std.Io.Writer, template: []const u8, at: usize, haystack: []const u8, groups: Groups) std.Io.Writer.Error!usize {
     const rest = template[at + 1 ..];
     const m = groups[0].?;
     if (rest.len == 0) {
@@ -1390,21 +1425,25 @@ fn expandEcma(re: *const Regex, writer: *std.Io.Writer, template: []const u8, at
 /// null where it took no part (JavaScript's `undefined`).
 pub const Piece = struct { text: ?[]const u8 };
 
+pub const SplitOptions = struct {
+    /// At most this many pieces: 0 gives none, and in the Rust dialect the last one is the rest of
+    /// the haystack. Null: every piece.
+    limit: ?usize = null,
+};
+
 /// The pieces of `haystack` between matches, by the pattern's dialect: regex's `split`/`splitn`,
 /// or ECMA-262's `String.prototype.split` with each match's groups among the pieces (§4.3).
-/// `limit`: null every piece, 0 none, else at most that many (in Rust the last is the rest of the
-/// haystack). Each search runs over the whole haystack from a position, so a lookbehind and `\b`
-/// see what lies before it. Nothing is allocated; `groups` holds each match's groups.
-pub fn split(re: *const Regex, c: *Cache, haystack: []const u8, groups: []?Span, limit: ?usize) Splits {
-    aegis.assert.invariant(groups.len == re.nfa.groups, "a group slice holds one span per group");
-    return .{ .re = re, .cache = c, .haystack = haystack, .groups = groups, .limit = limit, .matches = re.findAll(c, haystack, .{}) };
+/// Each search runs over the whole haystack from a position, so a lookbehind and `\b` see what
+/// lies before it. Nothing is allocated. The cache serves one iteration at a time, as `findAll`
+/// says.
+pub fn split(re: *const Regex, c: *Cache, haystack: []const u8, options: SplitOptions) Splits {
+    return .{ .re = re, .cache = c, .haystack = haystack, .limit = options.limit, .matches = re.findAll(c, haystack, .{}) };
 }
 
 pub const Splits = struct {
     re: *const Regex,
     cache: *Cache,
     haystack: []const u8,
-    groups: []?Span,
     limit: ?usize,
     /// Rust's pieces come between `findAll`'s matches.
     matches: Matches,
@@ -1415,7 +1454,8 @@ pub const Splits = struct {
     from: usize = 0,
     /// ECMAScript: the next group of the last match to give, 0 for none.
     pending: usize = 0,
-    started: bool = false,
+    /// ECMAScript: the cache's at the first step, as in `Matches`.
+    generation: ?u64 = null,
 
     /// The next piece. `error.HaystackTooLong` only as `SearchError` says, never otherwise.
     pub fn next(s: *Splits) SearchError!?Piece {
@@ -1450,28 +1490,30 @@ pub const Splits = struct {
 
     fn nextEcma(s: *Splits) SearchError!?Piece {
         const h = s.haystack;
-        if (s.pending != 0) {
-            const i = s.pending;
-            s.pending = if (i + 1 < s.groups.len) i + 1 else 0;
-            return .{ .text = if (s.groups[i]) |g| h[g.start..g.end] else null };
-        }
-        if (!s.started) {
-            s.started = true;
+        if (s.generation) |g| s.cache.serves(g) else {
+            s.cache.generation += 1;
             // Lookaround's rows once for the haystack, as for every match in turn.
             try s.re.rows(s.cache, h, .all);
+            s.generation = s.cache.generation;
             // An empty haystack: no pieces where the pattern matches there, else one empty one.
             if (h.len == 0) {
                 s.done = true;
-                if (s.re.capturesOf(s.cache, .{ .haystack = h, .span = .{ .start = 0, .end = 0 }, .anchored = true }, s.groups)) return null;
+                if (s.re.capturesOf(s.cache, .{ .haystack = h, .span = .{ .start = 0, .end = 0 }, .anchored = true }) != null) return null;
                 return .{ .text = h };
             }
+        }
+        if (s.pending != 0) {
+            const groups = s.cache.groups;
+            const i = s.pending;
+            s.pending = if (i + 1 < groups.len) i + 1 else 0;
+            return .{ .text = if (groups[i]) |g| h[g.start..g.end] else null };
         }
         // The first position from `from` where a match starts, before the end, whose end is not
         // where the last piece began: the specification's `q`, found leftmost-first.
         while (s.from < h.len) {
-            const found = s.re.capturesOf(s.cache, .{ .haystack = h, .span = .{ .start = s.from, .end = h.len } }, s.groups);
-            if (!found or s.groups[0].?.start >= h.len) break;
-            const m = s.groups[0].?;
+            const groups = s.re.capturesOf(s.cache, .{ .haystack = h, .span = .{ .start = s.from, .end = h.len } }) orelse break;
+            const m = groups[0].?;
+            if (m.start >= h.len) break;
             if (m.end == s.last) {
                 s.from = m.start + 1;
                 continue;
@@ -1479,7 +1521,7 @@ pub const Splits = struct {
             const piece = h[s.last..m.start];
             s.last = m.end;
             s.from = m.end;
-            s.pending = if (s.groups.len > 1) 1 else 0;
+            s.pending = if (groups.len > 1) 1 else 0;
             return .{ .text = piece };
         }
         s.done = true;

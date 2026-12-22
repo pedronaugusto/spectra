@@ -15,11 +15,9 @@ fn replaced(pattern: []const u8, syntax: Syntax, haystack: []const u8, with: Reg
     defer re.deinit();
     var c = try re.cache(gpa);
     defer c.deinit();
-    const groups = try gpa.alloc(?Regex.Span, re.captureCount());
-    defer gpa.free(groups);
     var out: std.Io.Writer.Allocating = .init(gpa);
     defer out.deinit();
-    _ = try re.replace(&c, &out.writer, haystack, with, groups, limit);
+    _ = try re.replace(&c, &out.writer, haystack, with, .{ .limit = limit });
     return out.toOwnedSlice();
 }
 
@@ -76,7 +74,7 @@ test "ECMAScript's templates: GetSubstitution's forms" {
 test "the literal and call forms, and the limit: null all, 0 none, n the first n" {
     try expectReplaced("$1-$1", "a", .{}, "a-a", .{ .literal = "$1" }, null);
     const Upper = struct {
-        fn write(_: ?*anyopaque, haystack: []const u8, groups: []const ?Regex.Span, writer: *std.Io.Writer) std.Io.Writer.Error!void {
+        fn write(_: ?*anyopaque, haystack: []const u8, groups: Regex.Groups, writer: *std.Io.Writer) std.Io.Writer.Error!void {
             const g = groups[1].?;
             for (haystack[g.start..g.end]) |b| try writer.writeByte(std.ascii.toUpper(b));
         }
@@ -92,10 +90,9 @@ test "the literal and call forms, and the limit: null all, 0 none, n the first n
     defer re.deinit();
     var c = try re.cache(gpa);
     defer c.deinit();
-    var groups: [1]?Regex.Span = undefined;
     var out: std.Io.Writer.Allocating = .init(gpa);
     defer out.deinit();
-    try expect.equal(2, try re.replace(&c, &out.writer, "a-a-a", .{ .literal = "x" }, &groups, 2));
+    try expect.equal(2, try re.replace(&c, &out.writer, "a-a-a", .{ .literal = "x" }, .{ .limit = 2 }));
 }
 
 fn pieces(pattern: []const u8, syntax: Syntax, haystack: []const u8, limit: ?usize) ![]?[]const u8 {
@@ -103,11 +100,9 @@ fn pieces(pattern: []const u8, syntax: Syntax, haystack: []const u8, limit: ?usi
     defer re.deinit();
     var c = try re.cache(gpa);
     defer c.deinit();
-    const groups = try gpa.alloc(?Regex.Span, re.captureCount());
-    defer gpa.free(groups);
     var list: std.ArrayList(?[]const u8) = .empty;
     errdefer list.deinit(gpa);
-    var it = re.split(&c, haystack, groups, limit);
+    var it = re.split(&c, haystack, .{ .limit = limit });
     while (try it.next()) |p| try list.append(gpa, p.text);
     return list.toOwnedSlice(gpa);
 }
@@ -153,4 +148,25 @@ test "every search after the first sees the text before where it starts" {
     // `\b` in Rust's dialect: after the a, a b in the middle of a word is no word's start.
     try expectReplaced("-b", "\\bb|a", .{}, "ab", .{ .literal = "-" }, null);
     try expectPieces(&.{ "", "b" }, "\\bb|a", .{}, "ab", null);
+}
+
+test "replace allocates nothing" {
+    for ([_]Syntax{ .{}, ecma }) |syntax| {
+        var re = try Regex.compile(gpa, "(\\w+)@(\\w+)", .{ .syntax = syntax });
+        defer re.deinit();
+        var counting: std.testing.FailingAllocator = .init(gpa, .{});
+        var c = try re.cache(counting.allocator());
+        defer c.deinit();
+        const allocations = counting.allocations;
+        const bytes = counting.allocated_bytes;
+        var buffer: [64]u8 = undefined;
+        var out: std.Io.Writer = .fixed(&buffer);
+        try expect.equal(2, try re.replace(&c, &out, "a@b, c@d", .{ .template = "$2 at $1" }, .{}));
+        try testing.expectEqualStrings("b at a, d at c", out.buffered());
+        // Split gives each match's groups from the same place.
+        var it = re.split(&c, "a@b, c@d", .{});
+        while (try it.next()) |_| {}
+        try expect.equal(allocations, counting.allocations);
+        try expect.equal(bytes, counting.allocated_bytes);
+    }
 }

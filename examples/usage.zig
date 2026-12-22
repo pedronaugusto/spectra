@@ -14,9 +14,9 @@ pub fn main(init: std.process.Init) !void {
     const m = (try re.find(&cache, haystack, .{})).?;
     std.debug.assert(std.mem.eql(u8, haystack[m.start..m.end], "ann@example.com"));
     // Each group's span, the whole match first; null where a group took no part.
-    var groups: [3]?spectra.Regex.Span = undefined;
-    std.debug.assert(try re.captures(&cache, haystack, &groups, .{}));
-    std.debug.assert(std.mem.eql(u8, haystack[groups[2].?.start..groups[2].?.end], "example"));
+    if (try re.captures(&cache, haystack, .{})) |groups| {
+        std.debug.assert(std.mem.eql(u8, haystack[groups[2].?.start..groups[2].?.end], "example"));
+    }
     // Every match in turn.
     var it = re.findAll(&cache, haystack, .{});
     var count: usize = 0;

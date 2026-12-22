@@ -19,6 +19,12 @@ follow [Semantic Versioning](https://semver.org/).
 - `Regex.isMatch` and `findAll` take `SearchOptions` last.
 - `Regex.findAllIn` is `findAll` with `span` or `anchored`. Anchored at `both`, it gives one match at most, the
   span's, in either dialect.
+- `Regex.captures` and `Matches.nextCaptures` return the match's groups (`Groups`, null for no match), which live in
+  the cache until its next search, in place of filling a slice of `captureCount()` spans. The cache allocates them
+  once; `cacheBytes` and `Limits.cache` count them.
+- `Regex.replace` and `split` take no slice of groups; `limit` is in their options: `.{ .limit = 1 }`.
+- A cache serves one iteration at a time, checked in every build: `Matches`, `Splits` and `replace` refuse to go on
+  once another search begins on their cache. A search inside the loop takes a cache of its own.
 
 ## [0.1.1] - 2026-12-20
 

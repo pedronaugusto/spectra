@@ -101,6 +101,7 @@ fn codeUnits(case: Case) bool {
 }
 
 fn spansEqlBoth(x: []const ?Regex.Span, y: []const ?Regex.Span) bool {
+    if (x.len != y.len) return false;
     for (x, y) |p, q| if (!std.meta.eql(p, q)) return false;
     return true;
 }
@@ -182,8 +183,9 @@ test "V8's verdicts, through the ECMAScript dialect" {
         }
         const re = &held.?.re;
         const cache = &held.?.cache;
-        const groups = try a.alloc(?Regex.Span, re.captureCount());
-        const found = (try re.captures(cache, case.haystack, groups, .{}));
+        // Kept past the cache's next search.
+        const groups: Regex.Groups = if (try re.captures(cache, case.haystack, .{})) |g| try a.dupe(?Regex.Span, g) else &.{};
+        const found = groups.len > 0;
         if (found) switch (cache.last_slots) {
             .pikevm => tally.slots_pikevm += 1,
             .backtrack => tally.slots_backtrack += 1,
@@ -209,7 +211,7 @@ test "V8's verdicts, through the ECMAScript dialect" {
         }
         const span = (try re.find(cache, case.haystack, .{}));
         if (found != (span != null) or (found and !std.meta.eql(groups[0].?, span.?))) {
-            std.debug.print("/{s}/{s} on {any}: find {any}, captures {any}\n", .{ case.pattern, case.flags, case.haystack, span, groups[0] });
+            std.debug.print("/{s}/{s} on {any}: find {any}, captures {any}\n", .{ case.pattern, case.flags, case.haystack, span, groups });
             return error.TestUnexpectedResult;
         }
         if (span != null) switch (cache.last_start) {
@@ -218,8 +220,8 @@ test "V8's verdicts, through the ECMAScript dialect" {
             .reverse_dfa_fell_back => tally.start_reverse_dfa_fell_back += 1,
             .prefilter => tally.start_prefilter += 1,
         };
-        const alone_groups = try a.alloc(?Regex.Span, re.captureCount());
-        if ((try held.?.alone.captures(&held.?.alone_cache, case.haystack, alone_groups, .{})) != found or (found and !std.meta.eql(groups, alone_groups) and !spansEqlBoth(groups, alone_groups))) {
+        const alone_groups: Regex.Groups = try held.?.alone.captures(&held.?.alone_cache, case.haystack, .{}) orelse &.{};
+        if (!spansEqlBoth(groups, alone_groups)) {
             std.debug.print("/{s}/{s} on {any}: {any}, the PikeVM alone {any}\n", .{ case.pattern, case.flags, case.haystack, groups, alone_groups });
             return error.TestUnexpectedResult;
         }
@@ -329,10 +331,9 @@ fn anyOracle(_: void, case: *shakedown.Case) !void {
         error.Budget => return,
         else => return err,
     };
-    const groups = try a.alloc(?Regex.Span, re.captureCount());
-    const found = (try re.captures(&cache, haystack.items, groups, .{}));
-    try expect.equal(said != null, found);
-    if (said) |want| for (want, groups) |w, g| {
+    const found = try re.captures(&cache, haystack.items, .{});
+    try expect.equal(said != null, found != null);
+    if (said) |want| for (want, found.?) |w, g| {
         try expect.equal(w == null, g == null);
         if (w) |x| try testing.expect(x.start == g.?.start and x.end == g.?.end);
     };

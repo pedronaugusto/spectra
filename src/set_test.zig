@@ -226,12 +226,11 @@ fn anySet(compiled: *Reused, case: *shakedown.Case) !void {
     defer re.deinit();
     var rc = try re.cache(ra);
     defer rc.deinit();
-    const groups = try a.alloc(?Regex.Span, re.captureCount());
     const found = try set.first(&cache, haystack, .{});
-    if (!try re.captures(&rc, haystack, groups, .{})) {
+    const groups = try re.captures(&rc, haystack, .{}) orelse {
         try expect.equal(null, found);
         return;
-    }
+    };
     const m = found.?;
     try expect.equal(groups[0].?, m.span);
     const index = set.pattern(m).raw();

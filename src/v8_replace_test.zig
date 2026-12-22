@@ -52,7 +52,6 @@ const Held = struct {
     flags: []const u8,
     re: Regex,
     cache: Regex.Cache,
-    groups: []?Regex.Span,
 
     fn deinit(h: *Held) void {
         h.cache.deinit();
@@ -73,7 +72,7 @@ fn hold(held: *?Held, compiled: *Reused, pattern: []const u8, flags: []const u8)
     errdefer re.deinit();
     var cache = try re.cache(ra);
     errdefer cache.deinit();
-    held.* = .{ .pattern = pattern, .flags = flags, .re = re, .cache = cache, .groups = try ra.alloc(?Regex.Span, re.captureCount()) };
+    held.* = .{ .pattern = pattern, .flags = flags, .re = re, .cache = cache };
     return &held.*.?;
 }
 
@@ -93,7 +92,7 @@ test "V8's verdicts on replace and split, through the ECMAScript dialect" {
         const h = try hold(&held, &compiled, case.pattern, case.flags);
         out.clearRetainingCapacity();
         const with: Regex.Replacement = if (case.literal) .{ .literal = case.template } else .{ .template = case.template };
-        _ = try h.re.replace(&h.cache, &out.writer, case.haystack, with, h.groups, if (case.global) null else 1);
+        _ = try h.re.replace(&h.cache, &out.writer, case.haystack, with, .{ .limit = if (case.global) null else 1 });
         if (!std.mem.eql(u8, case.out, out.written())) {
             std.debug.print("/{s}/{s}{s} on {any} with {s}: {any}, V8 {any}\n", .{ case.pattern, case.flags, if (case.global) "g" else "", case.haystack, case.template, out.written(), case.out });
             return error.TestUnexpectedResult;
@@ -101,7 +100,7 @@ test "V8's verdicts on replace and split, through the ECMAScript dialect" {
     }
     for (file.splits) |case| {
         const h = try hold(&held, &compiled, case.pattern, case.flags);
-        var it = h.re.split(&h.cache, case.haystack, h.groups, case.limit);
+        var it = h.re.split(&h.cache, case.haystack, .{ .limit = case.limit });
         var k: usize = 0;
         while (try it.next()) |piece| : (k += 1) {
             const same = k < case.pieces.len and if (case.pieces[k]) |w| (piece.text != null and std.mem.eql(u8, w, piece.text.?)) else piece.text == null;

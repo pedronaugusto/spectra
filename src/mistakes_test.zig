@@ -21,3 +21,11 @@ test "a span outside the haystack is refused" {
     };
     for (mistakes) |mistake| try stops(mistake, "a search's span lies inside the haystack");
 }
+
+test "a cache serves one iteration at a time" {
+    const mistakes = [_][]const u8{
+        "iteration_find",  "iteration_is_match",     "iteration_captures", "iteration_other",
+        "iteration_split", "iteration_split_groups", "iteration_replace",
+    };
+    for (mistakes) |mistake| try stops(mistake, "a cache serves one iteration at a time");
+}

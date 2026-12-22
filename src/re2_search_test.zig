@@ -289,27 +289,25 @@ fn check(compiled: *Reused, pattern: []const u8, syntax: Syntax, text: []const u
     defer ac.deinit();
     const slots = try gpa.alloc(?usize, re.nfa.slots());
     defer gpa.free(slots);
-    const groups = try gpa.alloc(?Regex.Span, re.captureCount());
-    defer gpa.free(groups);
-    const alone_groups = try gpa.alloc(?Regex.Span, re.captureCount());
-    defer gpa.free(alone_groups);
     // The text, and the text with a byte off either end.
     const spans = [_][2]usize{ .{ 0, text.len }, .{ @min(1, text.len), text.len }, .{ 0, text.len -| 1 } };
     for (spans) |sp| for ([_]bool{ false, true }) |anchored| {
         const options: Regex.SearchOptions = .{ .span = .{ .start = sp[0], .end = sp[1] }, .anchored = if (anchored) .start else .no };
         const want = try backtrack.search(gpa, &re.nfa, text, .{ .start = sp[0], .end = sp[1] }, anchored, slots);
         tally.searches += 1;
-        const found = try re.captures(&c, text, groups, options);
-        try expect.equal(want != null, found);
-        try expect.equal(found, try alone.captures(&ac, text, alone_groups, options));
+        const found = try re.captures(&c, text, options);
+        const alone_found = try alone.captures(&ac, text, options);
+        try expect.equal(want != null, found != null);
+        try expect.equal(want != null, alone_found != null);
         if (want) |end| {
             tally.matched += 1;
+            const groups = found.?;
             try expect.equal(end, groups[0].?.end);
             for (groups, 0..) |g, i| {
                 try expect.equal(slots[2 * i], if (g) |x| x.start else null);
                 try expect.equal(slots[2 * i + 1], if (g) |x| x.end else null);
             }
-            try expect.equalSlices(?Regex.Span, groups, alone_groups);
+            try expect.equalSlices(?Regex.Span, groups, alone_found.?);
         }
         try expect.equal(want, if (try re.find(&c, text, options)) |m| m.end else null);
         if (sp[0] == 0 and sp[1] == text.len and !anchored) try expect.equal(want != null, try re.isMatch(&c, text, .{}));

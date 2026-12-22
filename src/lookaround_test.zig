@@ -81,7 +81,6 @@ test "a haystack whose rows pass Limits.oracle is refused by name, before a byte
     // One stored row of one word: 64 positions, 63 bytes.
     const fits: [@bitSizeOf(usize) - 1]u8 = @splat('a');
     const long: [@bitSizeOf(usize)]u8 = @splat('a');
-    var groups: [1]?Regex.Span = undefined;
 
     // A lookahead is read the other way from find's scan: stored, and refused past the limit.
     var ahead = try Regex.compile(gpa, "a(?=b)", .{ .syntax = ecma, .limits = tiny });
@@ -91,7 +90,7 @@ test "a haystack whose rows pass Limits.oracle is refused by name, before a byte
     try expect.equal(@as(?usize, @bitSizeOf(usize) - 1), ahead.longestHaystack(.find));
     try expect.equal(null, try ahead.find(&ac, &fits, .{}));
     try expect.failure(error.HaystackTooLong, ahead.find(&ac, &long, .{}));
-    try expect.failure(error.HaystackTooLong, ahead.captures(&ac, &long, &groups, .{}));
+    try expect.failure(error.HaystackTooLong, ahead.captures(&ac, &long, .{}));
     // Is-match reads backward and streams it: no limit.
     try expect.equal(null, ahead.longestHaystack(.is_match));
     try testing.expect(!try ahead.isMatch(&ac, &long, .{}));
@@ -111,7 +110,7 @@ test "a haystack whose rows pass Limits.oracle is refused by name, before a byte
     var longer: [@bitSizeOf(usize) + 1]u8 = @splat('a');
     longer[longer.len - 1] = 'b';
     try expect.equal(span(longer.len - 1, longer.len), try behind.find(&bc, &longer, .{}));
-    try testing.expect(try behind.captures(&bc, &longer, &groups, .{}));
+    try testing.expect(try behind.captures(&bc, &longer, .{}) != null);
     try testing.expect(try behind.isMatch(&bc, &longer, .{}));
     var it = behind.findAll(&bc, &longer, .{});
     try expect.failure(error.HaystackTooLong, it.next());
@@ -123,10 +122,7 @@ fn expectGroups(pattern: []const u8, haystack: []const u8, want: []const ?Regex.
     defer re.deinit();
     var c = try re.cache(gpa);
     defer c.deinit();
-    const groups = try gpa.alloc(?Regex.Span, re.captureCount());
-    defer gpa.free(groups);
-    try testing.expect(try re.captures(&c, haystack, groups, .{}));
-    try expect.equalSlices(?Regex.Span, want, groups);
+    try expect.equalSlices(?Regex.Span, want, (try re.captures(&c, haystack, .{})).?);
 }
 
 test "a positive lookaround's groups are its first success's, read its way; a negative one's never take part" {
@@ -144,8 +140,7 @@ test "a positive lookaround's groups are its first success's, read its way; a ne
     defer re.deinit();
     var c = try re.cache(gpa);
     defer c.deinit();
-    var groups: [3]?Regex.Span = undefined;
-    try testing.expect(try re.captures(&c, "ab", &groups, .{}));
+    const groups = (try re.captures(&c, "ab", .{})).?;
     try expect.equal(span(1, 2), groups[0]);
     try expect.equal(null, groups[1]);
     try expect.equal(span(1, 2), groups[2]);
@@ -302,10 +297,10 @@ fn anySearch(_: void, case: *shakedown.Case) !void {
     }
     reached.rows_lazy_dfa += c.rows_lazy_dfa;
     reached.rows_fell_back += c.rows_fell_back;
-    const groups = try a.alloc(?Regex.Span, re.captureCount());
-    const found = try re.captures(&c, hay.items, groups, .{});
-    try expect.equal(want != null, found);
+    const found = try re.captures(&c, hay.items, .{});
+    try expect.equal(want != null, found != null);
     const w = want orelse return;
+    const groups = found.?;
     reached.matched += 1;
     for (groups, w) |g, x| {
         try expect.equal(x == null, g == null);
@@ -315,7 +310,8 @@ fn anySearch(_: void, case: *shakedown.Case) !void {
         }
     }
     if (groups.len > 1) reached.groups += 1;
-    try expect.equal(groups[0], try re.find(&c, hay.items, .{}));
+    const whole = groups[0];
+    try expect.equal(whole, try re.find(&c, hay.items, .{}));
     switch (c.last) {
         .lookaround_lazy_dfa => reached.lazy_dfa += 1,
         .lookaround_lazy_dfa_fell_back => reached.fell_back += 1,

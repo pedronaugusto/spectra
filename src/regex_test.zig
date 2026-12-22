@@ -34,8 +34,8 @@ test "is-match, find, captures and names" {
     try expect.equal(@as(u32, 4), re.captureCount());
     try expect.equal(@as(?u32, 1), re.captureIndex("year"));
     try expect.equal(@as(?u32, null), re.captureIndex("month"));
-    var groups: [4]?Regex.Span = undefined;
-    try testing.expect(try re.captures(&cache, "on 2026-11 then", &groups, .{}));
+    const groups = (try re.captures(&cache, "on 2026-11 then", .{})).?;
+    try expect.equal(4, groups.len);
     try expect.equal(@as(?Regex.Span, .{ .start = 3, .end = 10 }), groups[0]);
     try expect.equal(@as(?Regex.Span, .{ .start = 3, .end = 7 }), groups[1]);
     try expect.equal(@as(?Regex.Span, .{ .start = 8, .end = 10 }), groups[2]);
@@ -107,9 +107,7 @@ fn expectGroups(pattern: []const u8, syntax: Syntax, haystack: []const u8, want:
     defer re.deinit();
     var cache = try re.cache(gpa);
     defer cache.deinit();
-    const got = try gpa.alloc(?Regex.Span, re.captureCount());
-    defer gpa.free(got);
-    try testing.expect(try re.captures(&cache, haystack, got, .{}));
+    const got = (try re.captures(&cache, haystack, .{})).?;
     errdefer std.debug.print("/{s}/ on \"{s}\": {any}\n", .{ pattern, haystack, got });
     try expect.equalSlices(?Regex.Span, want, got);
 }
@@ -243,10 +241,8 @@ fn anyAgreement(_: void, case: *shakedown.Case) !void {
         try expect.equal(want_end, m.end);
         try expect.equal(want[0], m.start);
     } else try expect.equal(null, want_end);
-    const groups = try case.gpa.alloc(?Regex.Span, re.captureCount());
-    defer case.gpa.free(groups);
     try expect.equal(want_end != null, try re.isMatch(&cache, h, searched));
-    if (try re.captures(&cache, h, groups, searched)) {
+    if (try re.captures(&cache, h, searched)) |groups| {
         try testing.expect(want_end != null);
         for (groups, 0..) |g, k| {
             const w: ?Regex.Span = if (want[2 * k]) |start| .{ .start = start, .end = want[2 * k + 1].? } else null;
@@ -465,6 +461,38 @@ test "a cache holds what Limits.cache bounds: counted once, refused at compile p
     try expect.equal(.cache_too_large, d.reason);
 }
 
+test "groups fit within Limits.cache" {
+    // The groups are the cache's: counted among its bytes, allocated once with it, and written by
+    // every search after with nothing more.
+    for ([_]struct { pattern: []const u8, syntax: Syntax = .{}, haystack: []const u8, groups: usize }{
+        .{ .pattern = "ab", .haystack = "ab", .groups = 1 },
+        .{ .pattern = "(a)(b)(c)(d)(e)(f)(g)(h)", .haystack = "abcdefgh", .groups = 9 },
+        .{ .pattern = "(?=(a+))(\\w)(?<=(a))", .syntax = ecma, .haystack = "xaab", .groups = 4 },
+    }) |case| {
+        errdefer std.debug.print("/{s}/\n", .{case.pattern});
+        var re = try compiled(case.pattern, case.syntax);
+        defer re.deinit();
+        var counting: std.testing.FailingAllocator = .init(gpa, .{});
+        var cache = try re.cache(counting.allocator());
+        defer cache.deinit();
+        const allocated = counting.allocated_bytes;
+        const held = re.cacheBytes();
+        // Lookaround's stores are counted less their tables' few words.
+        if (re.look == null) try expect.equal(held, allocated);
+        const groups = (try re.captures(&cache, case.haystack, .{})).?;
+        try expect.equal(case.groups, groups.len);
+        for (groups) |g| try testing.expect(g != null);
+        var it = re.findAll(&cache, case.haystack, .{});
+        while (try it.nextCaptures()) |again| try testing.expect(groups.ptr == again.ptr);
+        try expect.equal(allocated, counting.allocated_bytes);
+        // At the figure the pattern compiles; without room for its groups it is refused.
+        var fits = try Regex.compile(gpa, case.pattern, .{ .syntax = case.syntax, .limits = .{ .cache = .fromRaw(held) } });
+        fits.deinit();
+        const short = held - case.groups * @sizeOf(?Regex.Span);
+        try expect.failure(error.TooLarge, Regex.compile(gpa, case.pattern, .{ .syntax = case.syntax, .limits = .{ .cache = .fromRaw(short) } }));
+    }
+}
+
 fn repeatText(a: std.mem.Allocator, unit: []const u8, n: usize) ![]const u8 {
     const out = try a.alloc(u8, unit.len * n);
     for (0..n) |i| @memcpy(out[i * unit.len ..][0..unit.len], unit);
@@ -676,8 +704,7 @@ test "a pattern whose every match ends at the haystack's end is read back from t
         try expect.equal(.reverse_anchored, cache.last);
         try expect.equal(0, cache.lazy.?.visited + cache.pike.visited + cache.back.?.explored);
         work[i] = cache.reverse.?.visited;
-        var groups: [2]?Regex.Span = undefined;
-        try testing.expect(try re.captures(&cache, h, &groups, .{}));
+        const groups = (try re.captures(&cache, h, .{})).?;
         try expect.equal(Regex.Span{ .start = h.len - 3, .end = h.len }, groups[1].?);
         // A span short of the end holds no match; anchored, the match starts at the span's start.
         try expect.equal(null, (try re.find(&cache, h, .{ .span = .{ .start = 0, .end = h.len - 1 } })));
@@ -708,11 +735,10 @@ test "captures are the backtracker's over the match alone where the lazy DFAs fo
         var cache = try re.cache(gpa);
         defer cache.deinit();
         const h = try std.mem.concat(arena.allocator(), u8, &.{ try repeatText(arena.allocator(), "x", n), "abcd" });
-        var groups: [3]?Regex.Span = undefined;
-        try testing.expect(try re.captures(&cache, h, &groups, .{}));
+        const groups = (try re.captures(&cache, h, .{})).?;
         try expect.equal(.reverse_dfa, cache.last_start);
         try expect.equal(.backtrack, cache.last_slots);
-        try expect.equalSlices(?Regex.Span, &.{ .{ .start = n, .end = n + 4 }, .{ .start = n, .end = n + 1 }, .{ .start = n + 1, .end = n + 4 } }, &groups);
+        try expect.equalSlices(?Regex.Span, &.{ .{ .start = n, .end = n + 4 }, .{ .start = n, .end = n + 1 }, .{ .start = n + 1, .end = n + 4 } }, groups);
         try expect.equal(0, cache.pike.visited);
         work[i] = cache.back.?.explored;
     }
@@ -749,12 +775,11 @@ test "the bounded backtracker explores each state and position once, and leaves 
     const longest = re.backtracker.?.longest().?;
     var a: std.heap.ArenaAllocator = .init(gpa);
     defer a.deinit();
-    var groups: [2]?Regex.Span = undefined;
     const short = try repeatText(a.allocator(), "a", 4);
-    try testing.expect(try re.captures(&cache, short, &groups, .{}));
+    try testing.expect(try re.captures(&cache, short, .{}) != null);
     try expect.equal(.backtrack, cache.last_slots);
     const long = try repeatText(a.allocator(), "a", longest + 1);
-    try testing.expect(try re.captures(&cache, long, &groups, .{}));
+    const groups = (try re.captures(&cache, long, .{})).?;
     try expect.equal(.pikevm, cache.last_slots);
     try expect.equal(Regex.Span{ .start = long.len - 1, .end = long.len }, groups[1].?);
     // `(a|ab)*` waits on two alternatives per a: past the stack, the PikeVM answers.
@@ -763,9 +788,9 @@ test "the bounded backtracker explores each state and position once, and leaves 
     var deep_cache = try deep.cache(gpa);
     defer deep_cache.deinit();
     const run = try repeatText(a.allocator(), "a", @min(deep.backtracker.?.longest().?, 1000));
-    try testing.expect(try deep.captures(&deep_cache, run, &groups, .{}));
+    const deep_groups = (try deep.captures(&deep_cache, run, .{})).?;
     try expect.equal(.backtrack_fell_back, deep_cache.last_slots);
-    try expect.equal(Regex.Span{ .start = run.len - 1, .end = run.len }, groups[1].?);
+    try expect.equal(Regex.Span{ .start = run.len - 1, .end = run.len }, deep_groups[1].?);
 }
 
 // The one-pass DFA.
@@ -802,10 +827,9 @@ test "a one-pass pattern's captures follow one path; a pattern where a byte lead
     defer re.deinit();
     var cache = try re.cache(gpa);
     defer cache.deinit();
-    var groups: [3]?Regex.Span = undefined;
-    try testing.expect(try re.captures(&cache, "id: abc-123!", &groups, .{}));
+    const groups = (try re.captures(&cache, "id: abc-123!", .{})).?;
     try expect.equal(.onepass, cache.last_slots);
-    try expect.equalSlices(?Regex.Span, &.{ .{ .start = 4, .end = 11 }, .{ .start = 4, .end = 7 }, .{ .start = 8, .end = 11 } }, &groups);
+    try expect.equalSlices(?Regex.Span, &.{ .{ .start = 4, .end = 11 }, .{ .start = 4, .end = 7 }, .{ .start = 8, .end = 11 } }, groups);
 }
 
 // The prefilters.
@@ -1101,9 +1125,7 @@ fn anyBytes(_: void, case: *shakedown.Case) !void {
     defer alone_cache.deinit();
     try expect.equal((try alone.find(&alone_cache, haystack, .{})), (try re.find(&cache, haystack, .{})));
     try expect.equal((try alone.isMatch(&alone_cache, haystack, .{})), (try re.isMatch(&cache, haystack, .{})));
-    const groups = try a.alloc(?Regex.Span, re.captureCount());
-    const alone_groups = try a.alloc(?Regex.Span, re.captureCount());
-    try expect.equal((try alone.captures(&alone_cache, haystack, alone_groups, .{})), (try re.captures(&cache, haystack, groups, .{})));
+    try expect.equal((try alone.captures(&alone_cache, haystack, .{})) != null, (try re.captures(&cache, haystack, .{})) != null);
     var it = re.findAll(&cache, haystack, .{});
     var count: usize = 0;
     while (try it.next()) |_| count += 1;

@@ -338,18 +338,16 @@ fn run(case: Case, tally: *Tally) !void {
     defer r.deinit();
     var c = try r.cache(gpa);
     defer c.deinit();
-    const groups = try gpa.alloc(?Regex.Span, r.captureCount());
-    defer gpa.free(groups);
     const h = case.haystack;
     switch (case.expect) {
         .groups => |want| {
-            try testing.expect(try r.captures(&c, h, groups, .{}));
+            const groups = (try r.captures(&c, h, .{})).?;
             try expectTexts(want.texts, h, groups);
             if (want.at) |at| try expect.equal(at, groups[0].?.start);
             try testing.expect(try r.isMatch(&c, h, .{}));
         },
         .none => {
-            try testing.expect(!try r.captures(&c, h, groups, .{}));
+            try testing.expect(try r.captures(&c, h, .{}) == null);
             try testing.expect(!try r.isMatch(&c, h, .{}));
         },
         .any => |want| try expect.equal(want, try r.isMatch(&c, h, .{})),
@@ -361,12 +359,11 @@ fn run(case: Case, tally: *Tally) !void {
         .execs => |want| {
             var it = r.findAll(&c, h, .{});
             for (want) |w| {
-                try testing.expect(try it.nextCaptures(groups));
-                try expectTexts(w, h, groups);
+                try expectTexts(w, h, (try it.nextCaptures()).?);
             }
         },
         .named => |want| {
-            try testing.expect(try r.captures(&c, h, groups, .{}));
+            const groups = (try r.captures(&c, h, .{})).?;
             const index = r.captureIndex(want.name).?;
             try testing.expectEqualStrings(want.text, text(h, groups[index]).?);
         },
