@@ -232,7 +232,7 @@ fn runWith(compiled: *Reused, a: std.mem.Allocator, file: []const u8, name: []co
         .utf8 = flag(t, "utf8", true),
         .case_insensitive = flag(t, "case-insensitive", false),
     };
-    var d: Regex.Diagnostic = .{};
+    var d: Regex.Diagnostics = .{};
     var limits: @import("Limits.zig") = .{ .repetition = .literal(100_000) };
     if (engines == .pikevm) {
         limits.lazy_dfa = .fromRaw(0);
@@ -241,7 +241,7 @@ fn runWith(compiled: *Reused, a: std.mem.Allocator, file: []const u8, name: []co
     }
     // Each pattern in the pages the last one's left (`Reused`).
     const ra = compiled.next();
-    var re = Regex.compile(ra, .init(pattern), .{ .syntax = syntax, .limits = limits, .diagnostic = &d, .prefilter = engines != .pikevm }) catch |err| {
+    var re = Regex.compile(ra, pattern, .{ .syntax = syntax, .limits = limits, .diagnostics = &d, .prefilter = engines != .pikevm }) catch |err| {
         if (flag(t, "compiles", true)) {
             std.debug.print("{s}/{s}: /{s}/ refused: {t} {t}\n", .{ file, name, pattern, err, d.reason });
             tally.failed += 1;
@@ -359,8 +359,8 @@ fn runSet(compiled: *Reused, a: std.mem.Allocator, file: []const u8, name: []con
         tally.skipped_sets += 1;
         return;
     }
-    const patterns = try a.alloc(@import("aegis").input.Untrusted([]const u8), list.len);
-    for (list, patterns) |v, *p| p.* = .init(v.string);
+    const patterns = try a.alloc([]const u8, list.len);
+    for (list, patterns) |v, *p| p.* = v.string;
     tally.run += 1;
     for ([_]Engines{ .default, .pikevm }) |engines| {
         if (!try runSetWith(compiled, a, file, name, t, patterns, kind, engines, tally)) return;
@@ -372,7 +372,7 @@ fn runSet(compiled: *Reused, a: std.mem.Allocator, file: []const u8, name: []con
     tally.passed += 1;
 }
 
-fn runSetWith(compiled: *Reused, a: std.mem.Allocator, file: []const u8, name: []const u8, t: Value, patterns: []const @import("aegis").input.Untrusted([]const u8), kind: SetKind, engines: Engines, tally: *Tally) !bool {
+fn runSetWith(compiled: *Reused, a: std.mem.Allocator, file: []const u8, name: []const u8, t: Value, patterns: []const []const u8, kind: SetKind, engines: Engines, tally: *Tally) !bool {
     var haystack = text(t, "haystack").?;
     if (flag(t, "unescape", false)) haystack = try unescape(a, haystack);
     const syntax: Syntax = .{
@@ -382,10 +382,10 @@ fn runSetWith(compiled: *Reused, a: std.mem.Allocator, file: []const u8, name: [
     };
     var limits: @import("Limits.zig") = .{ .repetition = .literal(100_000) };
     if (engines == .pikevm) limits.lazy_dfa = .fromRaw(0);
-    var d: Regex.Diagnostic = .{};
+    var d: Regex.Diagnostics = .{};
     // Each set in the pages the last one's left (`Reused`).
     const ra = compiled.next();
-    var set = Set.compile(ra, patterns, .{ .syntax = syntax, .limits = limits, .diagnostic = &d }) catch |err| {
+    var set = Set.compile(ra, patterns, .{ .syntax = syntax, .limits = limits, .diagnostics = &d }) catch |err| {
         if (flag(t, "compiles", true)) {
             std.debug.print("{s}/{s}: set refused: {t} {t} at {any}\n", .{ file, name, err, d.reason, d.pattern });
             tally.failed += 1;

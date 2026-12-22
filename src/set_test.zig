@@ -12,14 +12,8 @@ const expect = @import("shakedown").expect;
 const fuzzing = @import("builtin").fuzz;
 const gpa = testing.allocator;
 
-fn untrusted(comptime patterns: []const []const u8) [patterns.len]@import("aegis").input.Untrusted([]const u8) {
-    var out: [patterns.len]@import("aegis").input.Untrusted([]const u8) = undefined;
-    for (patterns, &out) |p, *o| o.* = .init(p);
-    return out;
-}
-
 test "a set says which patterns match, whether any does, and the leftmost-first match with its pattern" {
-    const patterns = untrusted(&.{ "a+", "b", "(?i)C", "z" });
+    const patterns = [_][]const u8{ "a+", "b", "(?i)C", "z" };
     var set = try Set.compile(gpa, &patterns, .{});
     defer set.deinit();
     try expect.equal(4, set.len());
@@ -49,7 +43,7 @@ test "a set says which patterns match, whether any does, and the leftmost-first 
     try expect.equal(Set.Span{ .start = 1, .end = 2 }, m.span);
     try expect.equal(1, set.pattern(m).raw());
     // At one start, the earlier pattern is preferred, as in an alternation.
-    const both = untrusted(&.{ "ab", "a" });
+    const both = [_][]const u8{ "ab", "a" };
     var pair = try Set.compile(gpa, &both, .{});
     defer pair.deinit();
     var pair_cache = try pair.cache(gpa);
@@ -60,7 +54,7 @@ test "a set says which patterns match, whether any does, and the leftmost-first 
 }
 
 test "a whole search counts only a match that covers the span" {
-    const patterns = untrusted(&.{ "a", "ab", "a|ab", "b*" });
+    const patterns = [_][]const u8{ "a", "ab", "a|ab", "b*" };
     var set = try Set.compile(gpa, &patterns, .{});
     defer set.deinit();
     var cache = try set.cache(gpa);
@@ -76,7 +70,7 @@ test "a whole search counts only a match that covers the span" {
     try expect.equal(1, set.pattern(m).raw());
     try expect.equal(Set.Span{ .start = 0, .end = 2 }, m.span);
     // Regex's whole search agrees.
-    var re = try Regex.compile(gpa, .init("a|ab"), .{});
+    var re = try Regex.compile(gpa, "a|ab", .{});
     defer re.deinit();
     var rc = try re.cache(gpa);
     defer rc.deinit();
@@ -86,15 +80,15 @@ test "a whole search counts only a match that covers the span" {
 }
 
 test "a refused pattern is named by its index, and a set too large names none" {
-    var diagnostic: Regex.Diagnostic = .{};
-    const patterns = untrusted(&.{ "a", "(b", "c" });
-    try expect.failure(error.Invalid, Set.compile(gpa, &patterns, .{ .diagnostic = &diagnostic }));
-    try expect.equal(1, diagnostic.pattern.?);
-    try expect.equal(.unclosed_group, diagnostic.reason);
+    var diagnostics: Regex.Diagnostics = .{};
+    const patterns = [_][]const u8{ "a", "(b", "c" };
+    try expect.failure(error.Invalid, Set.compile(gpa, &patterns, .{ .diagnostics = &diagnostics }));
+    try expect.equal(1, diagnostics.pattern.?);
+    try expect.equal(.unclosed_group, diagnostics.reason);
 
-    var big: Regex.Diagnostic = .{};
-    const many = untrusted(&.{ "\\pL{100}", "\\pL{100}" });
-    try expect.failure(error.TooLarge, Set.compile(gpa, &many, .{ .diagnostic = &big, .limits = .{ .nfa = .literal("64KiB") } }));
+    var big: Regex.Diagnostics = .{};
+    const many = [_][]const u8{ "\\pL{100}", "\\pL{100}" };
+    try expect.failure(error.TooLarge, Set.compile(gpa, &many, .{ .diagnostics = &big, .limits = .{ .nfa = .literal("64KiB") } }));
     try expect.equal(null, big.pattern);
 }
 
@@ -122,7 +116,7 @@ fn countPath(path: Set.Cache.Path) void {
 
 /// The same set with the lazy DFAs in a store of the fewest states, which clears and gives up,
 /// and with none, the PikeVM alone: every answer the same.
-fn sameOnEveryPath(a: std.mem.Allocator, ra: std.mem.Allocator, patterns: []const @import("aegis").input.Untrusted([]const u8), syntax: Syntax, haystack: []const u8, want: *const Set.Patterns, want_whole: *const Set.Patterns, want_first: ?Set.Match, first_index: ?u32) !void {
+fn sameOnEveryPath(a: std.mem.Allocator, ra: std.mem.Allocator, patterns: []const []const u8, syntax: Syntax, haystack: []const u8, want: *const Set.Patterns, want_whole: *const Set.Patterns, want_first: ?Set.Match, first_index: ?u32) !void {
     // A longer haystack, the case's repeated, so the small store clears and gives up: its answers
     // are the PikeVM's alone (`store` 0, run first).
     var long: std.ArrayList(u8) = .empty;
@@ -171,18 +165,16 @@ fn anySet(compiled: *Reused, case: *shakedown.Case) !void {
     const syntax: Syntax = if (shakedown.gen.boolean(s)) .{} else .{ .dialect = .ecmascript };
     const n = shakedown.gen.intRange(s, usize, 1, 4);
     const texts = try a.alloc([]const u8, n);
-    const patterns = try a.alloc(@import("aegis").input.Untrusted([]const u8), n);
-    for (texts, patterns) |*t, *p| {
+    for (texts) |*t| {
         var out: std.ArrayList(u8) = .empty;
         try grammar.write(s, &out, a, 3);
         t.* = out.items;
-        p.* = .init(t.*);
     }
     var hay: std.ArrayList(u8) = .empty;
     for (0..shakedown.gen.intRange(s, usize, 0, 8)) |_| try hay.append(a, "ab "[shakedown.gen.intRange(s, usize, 0, 2)]);
     const haystack = hay.items;
 
-    var set = Set.compile(ra, patterns, .{ .syntax = syntax }) catch |err| switch (err) {
+    var set = Set.compile(ra, texts, .{ .syntax = syntax }) catch |err| switch (err) {
         error.TooLarge => return,
         else => return err,
     };
@@ -201,7 +193,7 @@ fn anySet(compiled: *Reused, case: *shakedown.Case) !void {
     try expect.equal(any, try set.isMatch(&cache, .of(haystack)));
     const set_first = try set.first(&cache, .of(haystack));
     countPath(cache.last);
-    try sameOnEveryPath(a, ra, patterns, syntax, haystack, &out, &whole_out, set_first, if (set_first) |m| set.pattern(m).raw() else null);
+    try sameOnEveryPath(a, ra, texts, syntax, haystack, &out, &whole_out, set_first, if (set_first) |m| set.pattern(m).raw() else null);
     reached.sets += 1;
     if (syntax.dialect == .ecmascript) reached.ecma += 1;
     if (any) reached.matched += 1;
@@ -210,7 +202,7 @@ fn anySet(compiled: *Reused, case: *shakedown.Case) !void {
     var top = try a.alloc(u32, n);
     var group: u32 = 1;
     for (texts, 0..) |text, i| {
-        var re = try Regex.compile(ra, .init(text), .{ .syntax = syntax });
+        var re = try Regex.compile(ra, text, .{ .syntax = syntax });
         defer re.deinit();
         var rc = try re.cache(ra);
         defer rc.deinit();
@@ -232,7 +224,7 @@ fn anySet(compiled: *Reused, case: *shakedown.Case) !void {
         try alt.appendSlice(a, text);
         try alt.append(a, ')');
     }
-    var re = try Regex.compile(ra, .init(alt.items), .{ .syntax = syntax });
+    var re = try Regex.compile(ra, alt.items, .{ .syntax = syntax });
     defer re.deinit();
     var rc = try re.cache(ra);
     defer rc.deinit();

@@ -3,7 +3,7 @@
 //! once compiled, searched by any number of threads, each with a `Cache` of its own.
 //!
 //! Each pattern is parsed and translated alone, so a refusal names the pattern (its index in
-//! `Diagnostic.pattern`) and its span, and the patterns are compiled into one automaton with a
+//! `Diagnostics.pattern`) and its span, and the patterns are compiled into one automaton with a
 //! match state each (nfa/compile.zig `compileSet`). There are no groups but the whole match, as
 //! in regex-automata's `RegexSet`: a caller compiles the pattern that matched alone for its
 //! captures. `Limits` bound the set as a whole: `nfa` the automaton, `cache` what a `Cache`
@@ -70,10 +70,10 @@ fn takeId() u64 {
     return @backingInt(seen);
 }
 
-/// The set of the patterns in `sources`, in their order. A pattern refused stops the compile, with
-/// `options.diagnostic` naming it (`pattern`), where in it, and why; a set too large as a whole
-/// names no pattern.
-pub fn compile(gpa: Allocator, sources: []const aegis.input.Untrusted([]const u8), options: Options) CompileError!Set {
+/// The set of the patterns in `sources`, in their order, read during the call and not kept. A
+/// pattern refused stops the compile, with `options.diagnostics` naming it (`pattern`), where in
+/// it, and why; a set too large as a whole names no pattern.
+pub fn compile(gpa: Allocator, sources: []const []const u8, options: Options) CompileError!Set {
     aegis.assert.invariant(sources.len > 0, "a set holds a pattern");
     aegis.assert.invariant(sources.len <= std.math.maxInt(u32), "a set's patterns are counted in 32 bits");
     var scratch: std.heap.ArenaAllocator = .init(gpa);
@@ -81,15 +81,15 @@ pub fn compile(gpa: Allocator, sources: []const aegis.input.Untrusted([]const u8
     const a = scratch.allocator();
     const hirs = try a.alloc(Hir, sources.len);
     for (sources, hirs, 0..) |source, *hir, i| {
-        errdefer if (options.diagnostic) |d| {
+        errdefer if (options.diagnostics) |d| {
             d.pattern = @intCast(i);
         };
         const ast = try a.create(Ast);
-        ast.* = try parse_mod.parse(a, source, options.syntax, options.limits, options.diagnostic);
-        hir.* = try translate_mod.translate(a, ast, options.syntax, options.limits, options.diagnostic);
+        ast.* = try parse_mod.parse(a, source, .{ .syntax = options.syntax, .limits = options.limits, .diagnostics = options.diagnostics });
+        hir.* = try translate_mod.translate(a, ast, options.syntax, options.limits, options.diagnostics);
         // A set searches without lookaround's rows: refused by name in the first cut.
         if (hir.lookarounds > 0) {
-            if (options.diagnostic) |d| d.* = .{ .span = ast.node(ast.root).span, .reason = .unsupported_lookaround_in_set };
+            if (options.diagnostics) |d| d.* = .{ .span = ast.node(ast.root).span, .reason = .unsupported_lookaround_in_set };
             return error.Unsupported;
         }
     }
@@ -97,12 +97,12 @@ pub fn compile(gpa: Allocator, sources: []const aegis.input.Untrusted([]const u8
         .limits = options.limits,
         .utf8 = options.syntax.utf8,
         .ecma = options.syntax.dialect == .ecmascript,
-    }, options.diagnostic);
+    }, options.diagnostics);
     errdefer nfa.deinit(gpa);
     const all = lazy.build(&nfa, options.limits.lazy_dfa.raw(), .forward, .all);
     const leftmost = lazy.build(&nfa, options.limits.lazy_dfa.raw(), .forward, .leftmost_first);
     if (aegis.units.Bytes(usize).fromRaw(cacheBytesOf(&nfa, all, leftmost) orelse std.math.maxInt(usize)).compare(options.limits.cache) == .gt) {
-        if (options.diagnostic) |d| d.* = .{ .reason = .cache_too_large };
+        if (options.diagnostics) |d| d.* = .{ .reason = .cache_too_large };
         return error.TooLarge;
     }
     return .{ .gpa = gpa, .nfa = nfa, .all = all, .leftmost = leftmost, .id = takeId() };

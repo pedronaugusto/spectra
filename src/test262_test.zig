@@ -314,9 +314,9 @@ const Tally = struct { cases: usize = 0, searched: usize = 0, refused_backrefere
 
 fn run(case: Case, tally: *Tally) !void {
     tally.cases += 1;
-    var d: Regex.Diagnostic = .{};
-    const valid = try ecmascript.validate(gpa, .init(case.pattern), case.flags, .{}, null);
-    const compiled = Regex.compile(gpa, .init(case.pattern), .{ .syntax = syntaxOf(case.flags), .diagnostic = &d });
+    var d: Regex.Diagnostics = .{};
+    const valid = try ecmascript.validate(gpa, case.pattern, case.flags, .{});
+    const compiled = Regex.compile(gpa, case.pattern, .{ .syntax = syntaxOf(case.flags), .diagnostics = &d });
     switch (case.expect) {
         .invalid => {
             try testing.expect(!valid);

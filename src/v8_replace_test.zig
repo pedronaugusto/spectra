@@ -69,7 +69,7 @@ fn hold(held: *?Held, compiled: *Reused, pattern: []const u8, flags: []const u8)
     }
     // Each pattern in the pages the last one's left (`Reused`).
     const ra = compiled.next();
-    var re = try Regex.compile(ra, .init(pattern), .{ .syntax = syntaxOf(flags) });
+    var re = try Regex.compile(ra, pattern, .{ .syntax = syntaxOf(flags) });
     errdefer re.deinit();
     var cache = try re.cache(ra);
     errdefer cache.deinit();

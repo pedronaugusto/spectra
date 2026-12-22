@@ -16,7 +16,7 @@ const Extractor = literals.Extractor;
 const bytes_ok: Syntax = .{ .utf8 = false };
 
 fn hirOf(a: std.mem.Allocator, pattern: []const u8, syntax: Syntax) !Hir {
-    const ast = try parse_mod.parse(a, .init(pattern), syntax, .{}, null);
+    const ast = try parse_mod.parse(a, pattern, .{ .syntax = syntax });
     const held = try a.create(Ast);
     held.* = ast;
     return translate_mod.translate(a, held, syntax, .{}, null);

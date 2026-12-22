@@ -11,7 +11,7 @@ const gpa = testing.allocator;
 const ecma: Syntax = .{ .dialect = .ecmascript };
 
 fn replaced(pattern: []const u8, syntax: Syntax, haystack: []const u8, with: Regex.Replacement, limit: ?usize) ![]u8 {
-    var re = try Regex.compile(gpa, .init(pattern), .{ .syntax = syntax });
+    var re = try Regex.compile(gpa, pattern, .{ .syntax = syntax });
     defer re.deinit();
     var c = try re.cache(gpa);
     defer c.deinit();
@@ -88,7 +88,7 @@ test "the literal and call forms, and the limit: null all, 0 none, n the first n
     // Empty matches, as `findAll` gives them.
     try expectReplaced("-a-b-", "", .{}, "ab", .{ .literal = "-" }, null);
 
-    var re = try Regex.compile(gpa, .init("a"), .{});
+    var re = try Regex.compile(gpa, "a", .{});
     defer re.deinit();
     var c = try re.cache(gpa);
     defer c.deinit();
@@ -99,7 +99,7 @@ test "the literal and call forms, and the limit: null all, 0 none, n the first n
 }
 
 fn pieces(pattern: []const u8, syntax: Syntax, haystack: []const u8, limit: ?usize) ![]?[]const u8 {
-    var re = try Regex.compile(gpa, .init(pattern), .{ .syntax = syntax });
+    var re = try Regex.compile(gpa, pattern, .{ .syntax = syntax });
     defer re.deinit();
     var c = try re.cache(gpa);
     defer c.deinit();

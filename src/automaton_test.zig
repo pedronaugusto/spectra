@@ -19,7 +19,7 @@ fn matchesWhole(re: *const Regex, c: *Regex.Cache, path: []const u8) !bool {
 }
 
 test "a walk asks whether the bytes so far match, keeping the longer alternatives" {
-    var re = try Regex.compile(gpa, .init("a|ab"), .{});
+    var re = try Regex.compile(gpa, "a|ab", .{});
     defer re.deinit();
     const a = re.automaton().?;
     var c = try a.cache(gpa);
@@ -38,7 +38,7 @@ test "a walk asks whether the bytes so far match, keeping the longer alternative
     try testing.expect(!Automaton.isMatch(try a.stepEnd(&c, s)));
 
     // Looks at the end are decided by `stepEnd`.
-    var end = try Regex.compile(gpa, .init("(?-u)foo\\b"), .{});
+    var end = try Regex.compile(gpa, "(?-u)foo\\b", .{});
     defer end.deinit();
     const e = end.automaton().?;
     var ec = try e.cache(gpa);
@@ -49,13 +49,13 @@ test "a walk asks whether the bytes so far match, keeping the longer alternative
     try testing.expect(!Automaton.isMatch(try e.step(&ec, try e.step(&ec, t, 'x'), 'y')));
 
     // A Unicode word boundary reads more than one byte: no automaton.
-    var wide = try Regex.compile(gpa, .init("\\bx"), .{});
+    var wide = try Regex.compile(gpa, "\\bx", .{});
     defer wide.deinit();
     try expect.equal(null, wide.automaton());
 }
 
 test "a set's walk says which patterns match" {
-    const sources = [_]@import("aegis").input.Untrusted([]const u8){ .init("a*"), .init("ab"), .init("b") };
+    const sources = [_][]const u8{ "a*", "ab", "b" };
     var set = try Set.compile(gpa, &sources, .{});
     defer set.deinit();
     const a = set.automaton().?;
@@ -83,7 +83,7 @@ fn anyWalk(_: void, case: *shakedown.Case) !void {
     const syntax: Syntax = if (shakedown.gen.boolean(s)) .{ .unicode = false, .utf8 = false } else .{ .dialect = .ecmascript };
     var text: std.ArrayList(u8) = .empty;
     try grammar.write(s, &text, a, 3);
-    var re = Regex.compile(case.gpa, .init(text.items), .{ .syntax = syntax }) catch |err| switch (err) {
+    var re = Regex.compile(case.gpa, text.items, .{ .syntax = syntax }) catch |err| switch (err) {
         error.TooLarge => return,
         else => return err,
     };
@@ -262,9 +262,9 @@ test "the recipe for Stale and GaveUp keeps a walker's answers those of an unbou
                     return std.mem.order(u8, x, y) == .lt;
                 }
             }.less);
-            var big = try Regex.compile(gpa, .init(pattern), .{});
+            var big = try Regex.compile(gpa, pattern, .{});
             defer big.deinit();
-            var small = try Regex.compile(gpa, .init(pattern), .{ .limits = .{ .lazy_dfa = .literal("2KiB") } });
+            var small = try Regex.compile(gpa, pattern, .{ .limits = .{ .lazy_dfa = .literal("2KiB") } });
             defer small.deinit();
             const want = try a.alloc(bool, words.items.len);
             const got = try a.alloc(bool, words.items.len);

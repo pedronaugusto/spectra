@@ -268,7 +268,7 @@ const Tally = struct {
 fn check(compiled: *Reused, pattern: []const u8, syntax: Syntax, text: []const u8, tally: *Tally) !void {
     // Each pattern in the pages the last one's left (`Reused`).
     const ra = compiled.next();
-    var re = Regex.compile(ra, .init(pattern), .{ .syntax = syntax }) catch |err| switch (err) {
+    var re = Regex.compile(ra, pattern, .{ .syntax = syntax }) catch |err| switch (err) {
         error.Invalid => {
             tally.invalid += 1;
             return;
@@ -280,7 +280,7 @@ fn check(compiled: *Reused, pattern: []const u8, syntax: Syntax, text: []const u
         else => return err,
     };
     defer re.deinit();
-    var alone = try Regex.compile(ra, .init(pattern), .{ .syntax = syntax, .prefilter = false, .limits = .{ .lazy_dfa = .fromRaw(0), .backtrack = .fromRaw(0), .onepass = .fromRaw(0) } });
+    var alone = try Regex.compile(ra, pattern, .{ .syntax = syntax, .prefilter = false, .limits = .{ .lazy_dfa = .fromRaw(0), .backtrack = .fromRaw(0), .onepass = .fromRaw(0) } });
     defer alone.deinit();
     tally.compiled += 1;
     var c = try re.cache(ra);

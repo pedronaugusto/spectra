@@ -104,7 +104,7 @@ const searches = [_]struct { []const u8, spectra.Syntax }{
 
 fn search(r: Report, gpa: Allocator, text: []const u8) !void {
     for (searches) |case| {
-        var re = try Regex.compile(gpa, .init(case[0]), .{ .syntax = case[1] });
+        var re = try Regex.compile(gpa, case[0], .{ .syntax = case[1] });
         defer re.deinit();
         var c = try re.cache(gpa);
         defer c.deinit();
@@ -139,7 +139,7 @@ fn compile(r: Report, gpa: Allocator, rounds: usize) !void {
         const syntax: spectra.Syntax = if (std.mem.eql(u8, p[0], "lookaround")) .{ .dialect = .ecmascript } else .{};
         const t0 = r.now();
         for (0..rounds) |_| {
-            var re = try Regex.compile(gpa, .init(p[1]), .{ .syntax = syntax });
+            var re = try Regex.compile(gpa, p[1], .{ .syntax = syntax });
             re.deinit();
         }
         try r.line("compile", p[0], "compile", nsBetween(t0, r.now()) / @as(f64, @floatFromInt(rounds)), "ns");
@@ -147,8 +147,8 @@ fn compile(r: Report, gpa: Allocator, rounds: usize) !void {
 }
 
 fn sets(r: Report, gpa: Allocator, a: Allocator, text: []const u8, n: usize) !void {
-    const sources = try a.alloc(@import("aegis").input.Untrusted([]const u8), n);
-    for (sources, 0..) |*s, i| s.* = .init(try a.print("word{d}|Holmes{d}", .{ i, i }));
+    const sources = try a.alloc([]const u8, n);
+    for (sources, 0..) |*s, i| s.* = try a.print("word{d}|Holmes{d}", .{ i, i });
     var set = try Set.compile(gpa, sources, .{});
     defer set.deinit();
     var c = try set.cache(gpa);
@@ -163,7 +163,7 @@ fn sets(r: Report, gpa: Allocator, a: Allocator, text: []const u8, n: usize) !vo
 
 fn lookaround(r: Report, gpa: Allocator, a: Allocator, text: []const u8, smoke: bool) !void {
     const zod = "^(?!\\.)(?!.*\\.\\.)([A-Za-z0-9_'+\\-\\.]*)[A-Za-z0-9_+-]@([A-Za-z0-9][A-Za-z0-9\\-]*\\.)+[A-Za-z]{2,}$";
-    var re = try Regex.compile(gpa, .init(zod), .{ .syntax = .{ .dialect = .ecmascript } });
+    var re = try Regex.compile(gpa, zod, .{ .syntax = .{ .dialect = .ecmascript } });
     defer re.deinit();
     var c = try re.cache(gpa);
     defer c.deinit();
@@ -174,7 +174,7 @@ fn lookaround(r: Report, gpa: Allocator, a: Allocator, text: []const u8, smoke: 
     for (0..rounds) |i| matched += @intFromBool(try re.isMatch(&c, values[i % values.len]));
     try r.line("lookaround", "zod-email", "is-match", nsBetween(t0, r.now()) / @as(f64, @floatFromInt(rounds)), "ns/value");
     try r.line("lookaround", "zod-email", "matched", @floatFromInt(matched), "values");
-    var behind = try Regex.compile(gpa, .init("(?<=Baker )street"), .{ .syntax = .{ .dialect = .ecmascript } });
+    var behind = try Regex.compile(gpa, "(?<=Baker )street", .{ .syntax = .{ .dialect = .ecmascript } });
     defer behind.deinit();
     var bc = try behind.cache(gpa);
     defer bc.deinit();
@@ -186,7 +186,7 @@ fn lookaround(r: Report, gpa: Allocator, a: Allocator, text: []const u8, smoke: 
 }
 
 fn replace(r: Report, gpa: Allocator, text: []const u8) !void {
-    var re = try Regex.compile(gpa, .init("(\\w+)@(\\w+)\\.com"), .{});
+    var re = try Regex.compile(gpa, "(\\w+)@(\\w+)\\.com", .{});
     defer re.deinit();
     var c = try re.cache(gpa);
     defer c.deinit();
@@ -196,7 +196,7 @@ fn replace(r: Report, gpa: Allocator, text: []const u8) !void {
     const n = try re.replace(&c, &discard.writer, text, .{ .template = "$2 at $1" }, &groups, null);
     try r.line("replace", "(\\w+)@(\\w+)\\.com", "replace", nsBetween(t0, r.now()) / 1e6, "ms");
     try r.line("replace", "(\\w+)@(\\w+)\\.com", "replaced", @floatFromInt(n), "matches");
-    var space = try Regex.compile(gpa, .init("\\s+"), .{});
+    var space = try Regex.compile(gpa, "\\s+", .{});
     defer space.deinit();
     var sc = try space.cache(gpa);
     defer sc.deinit();

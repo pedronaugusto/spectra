@@ -31,8 +31,8 @@ const State = struct {
     }
 };
 
-fn hirOf(a: std.mem.Allocator, pattern: []const u8, syntax: Syntax, d: ?*parse_mod.Diagnostic) !Hir {
-    const ast = try parse_mod.parse(a, .init(pattern), syntax, .{}, d);
+fn hirOf(a: std.mem.Allocator, pattern: []const u8, syntax: Syntax, d: ?*parse_mod.Diagnostics) !Hir {
+    const ast = try parse_mod.parse(a, pattern, .{ .syntax = syntax, .diagnostics = d });
     const held = try a.create(Ast);
     held.* = ast;
     return translate_mod.translate(a, held, syntax, .{}, d);
@@ -125,7 +125,7 @@ fn takes(pattern: []const u8, syntax: Syntax, cp: u21) !bool {
 fn expectRefused(pattern: []const u8, syntax: Syntax, err: anyerror, reason: parse_mod.Reason) !void {
     var s: State = .{};
     defer s.deinit();
-    var d: parse_mod.Diagnostic = .{};
+    var d: parse_mod.Diagnostics = .{};
     expect.failure(err, hirOf(s.arena(), pattern, syntax, &d)) catch |e| {
         std.debug.print("/{s}/\n", .{pattern});
         return e;
@@ -360,7 +360,7 @@ test "chains as long as the pattern are walked, not recursed" {
     for (0..1000) |_| try pattern.appendSlice(a, "(?:");
     try pattern.append(a, 'a');
     for (0..1000) |_| try pattern.append(a, ')');
-    const ast = try parse_mod.parse(a, .init(pattern.items), .{}, .{ .nesting = .literal(1024) }, null);
+    const ast = try parse_mod.parse(a, pattern.items, .{ .limits = .{ .nesting = .literal(1024) } });
     _ = try translate_mod.translate(a, &ast, .{}, .{}, null);
 }
 
@@ -377,8 +377,8 @@ fn anyTranslation(_: void, case: *shakedown.Case) !void {
     var state: std.heap.ArenaAllocator = .init(case.gpa);
     defer state.deinit();
     const a = state.allocator();
-    var d: parse_mod.Diagnostic = .{};
-    const ast = parse_mod.parse(a, .init(pattern), syntax, .{}, &d) catch |err| switch (err) {
+    var d: parse_mod.Diagnostics = .{};
+    const ast = parse_mod.parse(a, pattern, .{ .syntax = syntax, .diagnostics = &d }) catch |err| switch (err) {
         error.Invalid, error.TooLarge => return,
         error.OutOfMemory => return err,
     };
@@ -425,9 +425,9 @@ fn charge(pattern: []const u8, syntax: Syntax, limits: Limits) !Charge {
     var s: State = .{};
     defer s.deinit();
     const a = s.arena();
-    const ast = try parse_mod.parse(a, .init(pattern), syntax, .{}, null);
+    const ast = try parse_mod.parse(a, pattern, .{ .syntax = syntax });
     var spent: usize = 0;
-    var d: parse_mod.Diagnostic = .{};
+    var d: parse_mod.Diagnostics = .{};
     const hir = translate_mod.translateCounted(a, &ast, syntax, limits, &d, &spent) catch |err| {
         if (err == error.TooLarge) try expect.equal(.nfa_too_large, d.reason);
         return .{ .spent = spent, .out = 0, .refused = err };

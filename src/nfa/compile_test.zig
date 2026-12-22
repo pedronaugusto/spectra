@@ -32,7 +32,7 @@ const Compiled = struct {
 
 fn hirOf(a: std.mem.Allocator, pattern: []const u8, syntax: Syntax) !Hir {
     const ast = try a.create(Ast);
-    ast.* = try parse_mod.parse(a, .init(pattern), syntax, .{}, null);
+    ast.* = try parse_mod.parse(a, pattern, .{ .syntax = syntax });
     return translate_mod.translate(a, ast, syntax, .{}, null);
 }
 
@@ -265,7 +265,7 @@ test "lookahead is refused by name until the derivative engine runs it" {
     var state: std.heap.ArenaAllocator = .init(testing.allocator);
     defer state.deinit();
     const hir = try hirOf(state.allocator(), "a(?=b)", ecma);
-    var d: parse_mod.Diagnostic = .{};
+    var d: parse_mod.Diagnostics = .{};
     try expect.failure(error.Unsupported, compile_mod.compile(testing.allocator, &hir, .{ .span = .{ .start = 0, .end = 6 } }, &d));
     try expect.equal(parse_mod.Reason.unsupported_lookaround, d.reason);
     try expect.equal(@as(u32, 6), d.span.end);
@@ -470,7 +470,7 @@ fn charge(pattern: []const u8, limits: Limits) !struct { spent: usize, memory: u
     defer state.deinit();
     const hir = try hirOf(state.allocator(), pattern, .{});
     var spent: usize = 0;
-    var d: parse_mod.Diagnostic = .{};
+    var d: parse_mod.Diagnostics = .{};
     var nfa = compile_mod.compileCounted(testing.allocator, &hir, .{ .limits = limits }, &d, &spent) catch |err|
         return .{ .spent = spent, .memory = 0, .refused = err, .reason = d.reason };
     defer nfa.deinit(testing.allocator);
@@ -515,7 +515,7 @@ fn anyCompile(_: void, case: *shakedown.Case) !void {
     var state: std.heap.ArenaAllocator = .init(case.gpa);
     defer state.deinit();
     const a = state.allocator();
-    const ast = parse_mod.parse(a, .init(pattern), syntax, .{}, null) catch |err| switch (err) {
+    const ast = parse_mod.parse(a, pattern, .{ .syntax = syntax }) catch |err| switch (err) {
         error.Invalid, error.TooLarge => return,
         error.OutOfMemory => return err,
     };
@@ -523,7 +523,7 @@ fn anyCompile(_: void, case: *shakedown.Case) !void {
         error.Invalid, error.Unsupported, error.TooLarge => return,
         error.OutOfMemory => return err,
     };
-    var d: parse_mod.Diagnostic = .{};
+    var d: parse_mod.Diagnostics = .{};
     var nfa = compile_mod.compile(case.gpa, &hir, .{ .utf8 = syntax.utf8, .ecma = syntax.dialect == .ecmascript }, &d) catch |err| switch (err) {
         error.Unsupported, error.TooLarge => {
             try testing.expect(d.reason != .none);

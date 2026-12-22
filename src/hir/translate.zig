@@ -32,7 +32,7 @@ const Hir = @import("../Hir.zig");
 const ranges = @import("ranges.zig");
 const properties = xenoglyph.properties;
 const CodePoints = ranges.CodePoints;
-const Diagnostic = diagnostic_zig.Diagnostic;
+const Diagnostics = diagnostic_zig.Diagnostics;
 const Reason = diagnostic_zig.Reason;
 
 pub const Error = error{ OutOfMemory, Invalid, Unsupported, TooLarge };
@@ -56,13 +56,13 @@ const Flags = struct {
 };
 
 /// The translation of `ast`, in `arena`, which the `Hir` borrows.
-pub fn translate(arena: Allocator, ast: *const Ast, syntax: Syntax, limits: Limits, diagnostic: ?*Diagnostic) Error!Hir {
+pub fn translate(arena: Allocator, ast: *const Ast, syntax: Syntax, limits: Limits, diagnostics: ?*Diagnostics) Error!Hir {
     var spent: usize = 0;
-    return translateCounted(arena, ast, syntax, limits, diagnostic, &spent);
+    return translateCounted(arena, ast, syntax, limits, diagnostics, &spent);
 }
 
 /// `translate`, and in `spent` the bytes it was charged for, refused or not.
-pub fn translateCounted(arena: Allocator, ast: *const Ast, syntax: Syntax, limits: Limits, diagnostic: ?*Diagnostic, spent: *usize) Error!Hir {
+pub fn translateCounted(arena: Allocator, ast: *const Ast, syntax: Syntax, limits: Limits, diagnostics: ?*Diagnostics, spent: *usize) Error!Hir {
     var charged: Charged = .{ .child = arena, .left = limits.nfa.raw() };
     defer spent.* = (limits.nfa.sub(.fromRaw(charged.left)) catch aegis.assert.never("the allocator charges no more than it was given")).raw();
     var t: Translator = .{
@@ -70,7 +70,7 @@ pub fn translateCounted(arena: Allocator, ast: *const Ast, syntax: Syntax, limit
         .sets = charged.allocator(),
         .ast = ast,
         .utf8 = syntax.utf8,
-        .diagnostic = diagnostic,
+        .diagnostics = diagnostics,
         .dialect = switch (syntax.dialect) {
             .rust => .rust,
             .ecmascript => if (syntax.unicode_sets) .sets else if (syntax.unicode) .unicode else .annex_b,
@@ -86,7 +86,7 @@ pub fn translateCounted(arena: Allocator, ast: *const Ast, syntax: Syntax, limit
     };
     return t.run() catch |err| switch (err) {
         error.OutOfMemory => if (charged.over) {
-            if (diagnostic) |d| d.* = .{ .span = ast.node(ast.root).span, .reason = .nfa_too_large };
+            if (diagnostics) |d| d.* = .{ .span = ast.node(ast.root).span, .reason = .nfa_too_large };
             return error.TooLarge;
         } else return error.OutOfMemory,
         else => |e| return e,
@@ -143,7 +143,7 @@ const Translator = struct {
     sets: Allocator,
     ast: *const Ast,
     utf8: bool,
-    diagnostic: ?*Diagnostic,
+    diagnostics: ?*Diagnostics,
     dialect: Dialect,
     flags: Flags,
     nodes: std.ArrayList(Hir.Node) = .empty,
@@ -152,12 +152,12 @@ const Translator = struct {
     lookarounds: u32 = 0,
 
     fn fail(t: *Translator, span: Ast.Span, reason: Reason) error{Invalid} {
-        if (t.diagnostic) |d| d.* = .{ .span = span, .reason = reason };
+        if (t.diagnostics) |d| d.* = .{ .span = span, .reason = reason };
         return error.Invalid;
     }
 
     fn unsupported(t: *Translator, span: Ast.Span, reason: Reason) error{Unsupported} {
-        if (t.diagnostic) |d| d.* = .{ .span = span, .reason = reason };
+        if (t.diagnostics) |d| d.* = .{ .span = span, .reason = reason };
         return error.Unsupported;
     }
 

@@ -3,7 +3,6 @@
 //! onto spectra will write them, over globs translated by hand. Each query is a few calls, with
 //! no workaround; the answers are checked against each pattern searched alone.
 const std = @import("std");
-const aegis = @import("aegis");
 const Regex = @import("Regex.zig");
 const Set = @import("Set.zig");
 const Automaton = @import("Automaton.zig");
@@ -93,8 +92,8 @@ test "sweep's five set queries are a few calls each on spectra's sets and steppi
     var state: std.heap.ArenaAllocator = .init(gpa);
     defer state.deinit();
     const a = state.allocator();
-    var sources: [globs.len]aegis.input.Untrusted([]const u8) = undefined;
-    for (globs, &sources) |g, *s| s.* = .init(g.regex);
+    var sources: [globs.len][]const u8 = undefined;
+    for (globs, &sources) |g, *s| s.* = g.regex;
     var set = try Set.compile(gpa, &sources, .{});
     defer set.deinit();
     var cache = try set.cache(gpa);
@@ -124,7 +123,7 @@ test "sweep's five set queries are a few calls each on spectra's sets and steppi
     try testing.expect(q.leadsTo("anything/at/all"));
 
     // Without it, walking prunes: nothing lies below `lib` or `docs/guide/deeper`.
-    const narrow_sources = [_]aegis.input.Untrusted([]const u8){ .init("src/.*"), .init("docs/[^/]*/index\\.md") };
+    const narrow_sources = [_][]const u8{ "src/.*", "docs/[^/]*/index\\.md" };
     var narrow = try Set.compile(gpa, &narrow_sources, .{});
     defer narrow.deinit();
     var narrow_cache = try narrow.cache(gpa);
@@ -154,7 +153,7 @@ test "sweep's five set queries are a few calls each on spectra's sets and steppi
     var alone: [globs.len]Regex = undefined;
     var caches: [globs.len]Regex.Cache = undefined;
     for (globs, &alone, &caches) |g, *re, *rc| {
-        re.* = try Regex.compile(gpa, .init(g.regex), .{});
+        re.* = try Regex.compile(gpa, g.regex, .{});
         rc.* = try re.cache(gpa);
     }
     defer for (&alone, &caches) |*re, *rc| {

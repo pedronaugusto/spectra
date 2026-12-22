@@ -298,7 +298,7 @@ fn spansOf(arena: Allocator, pattern: []const u8, haystack: []const u8) !?[]cons
     const Syntax = @import("../Syntax.zig");
     const syntax: Syntax = .{ .dialect = .ecmascript, .unicode = false };
     const ast = try arena.create(@import("../syntax/Ast.zig"));
-    ast.* = try @import("../syntax/parse.zig").parse(arena, .init(pattern), syntax, .{}, null);
+    ast.* = try @import("../syntax/parse.zig").parse(arena, pattern, .{ .syntax = syntax });
     const hir = try @import("../hir/translate.zig").translate(arena, ast, syntax, .{}, null);
     const spans = try exec(arena, &hir, haystack, 100_000) orelse return null;
     const out = try arena.alloc(?[2]usize, spans.len);

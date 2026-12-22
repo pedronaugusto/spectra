@@ -10,8 +10,8 @@ const Syntax = @import("../Syntax.zig");
 const testing = std.testing;
 const expect = @import("shakedown").expect;
 
-fn validate(pattern: []const u8, flags: []const u8, diagnostic: ?*parse_mod.Diagnostic) !bool {
-    return ecma.validate(testing.allocator, .init(pattern), flags, .{}, diagnostic);
+fn validate(pattern: []const u8, flags: []const u8, diagnostics: ?*parse_mod.Diagnostics) !bool {
+    return ecma.validate(testing.allocator, pattern, flags, .{ .diagnostics = diagnostics });
 }
 
 /// Each pattern with its flags, and whether ECMA-262 takes it: the verdicts are V8's
@@ -346,7 +346,7 @@ const cases = [_]struct { []const u8, []const u8, bool }{
 test "every case is valid or not as ECMA-262 has it" {
     var wrong: usize = 0;
     for (cases) |case| {
-        var d: parse_mod.Diagnostic = .{};
+        var d: parse_mod.Diagnostics = .{};
         const valid = try validate(case[0], case[1], &d);
         if (valid != case[2]) {
             std.debug.print("/{s}/{s}: expected {}, got {} ({t})\n", .{ case[0], case[1], case[2], valid, d.reason });
@@ -366,7 +366,7 @@ fn syntaxOf(flags: []const u8) Syntax {
 
 /// The AST of `pattern` written back as a canonical text.
 fn shape(arena: std.mem.Allocator, pattern: []const u8, flags: []const u8) ![]const u8 {
-    const ast = try parse_mod.parse(arena, .init(pattern), syntaxOf(flags), .{}, null);
+    const ast = try parse_mod.parse(arena, pattern, .{ .syntax = syntaxOf(flags) });
     var out: std.Io.Writer.Allocating = .init(arena);
     try write(&ast, ast.root, &out.writer);
     return out.written();
@@ -554,7 +554,7 @@ test "every refusal names its reason and points at its span" {
         .{ "\xff", "", .invalid_utf8, 0, 1 },
     };
     for (refusals) |case| {
-        var d: parse_mod.Diagnostic = .{};
+        var d: parse_mod.Diagnostics = .{};
         try testing.expect(!try validate(case[0], case[1], &d));
         expect.equal(case[2], d.reason) catch |err| {
             std.debug.print("/{s}/{s}\n", .{ case[0], case[1] });
@@ -568,7 +568,7 @@ test "every refusal names its reason and points at its span" {
 }
 
 test "validate's flags are RegExp's: dgimsuvy, each once, not u with v" {
-    var d: parse_mod.Diagnostic = .{};
+    var d: parse_mod.Diagnostics = .{};
     try testing.expect(try validate("a", "dgimsuy", null));
     try testing.expect(try validate("a", "v", null));
     try testing.expect(!try validate("a", "uv", &d));
@@ -581,19 +581,19 @@ test "validate's flags are RegExp's: dgimsuvy, each once, not u with v" {
 }
 
 test "the limits: a long pattern or deep nesting is too large, not invalid; a count only when compiling" {
-    var d: parse_mod.Diagnostic = .{};
-    try expect.failure(error.TooLarge, ecma.validate(testing.allocator, .init("aaaaaaaaa"), "", .{ .pattern = .fromRaw(8) }, &d));
+    var d: parse_mod.Diagnostics = .{};
+    try expect.failure(error.TooLarge, ecma.validate(testing.allocator, "aaaaaaaaa", "", .{ .limits = .{ .pattern = .fromRaw(8) }, .diagnostics = &d }));
     try expect.equal(parse_mod.Reason.pattern_too_long, d.reason);
-    try expect.failure(error.TooLarge, ecma.validate(testing.allocator, .init("((((a))))"), "", .{ .nesting = .literal(3) }, &d));
-    try expect.failure(error.TooLarge, ecma.validate(testing.allocator, .init("[[[[a]]]]"), "v", .{ .nesting = .literal(3) }, &d));
-    try testing.expect(try ecma.validate(testing.allocator, .init("a{1001}"), "", .{}, null));
+    try expect.failure(error.TooLarge, ecma.validate(testing.allocator, "((((a))))", "", .{ .limits = .{ .nesting = .literal(3) }, .diagnostics = &d }));
+    try expect.failure(error.TooLarge, ecma.validate(testing.allocator, "[[[[a]]]]", "v", .{ .limits = .{ .nesting = .literal(3) }, .diagnostics = &d }));
+    try testing.expect(try ecma.validate(testing.allocator, "a{1001}", "", .{}));
     var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena_state.deinit();
-    try expect.failure(error.TooLarge, parse_mod.parse(arena_state.allocator(), .init("a{1001}"), syntaxOf(""), .{}, &d));
+    try expect.failure(error.TooLarge, parse_mod.parse(arena_state.allocator(), "a{1001}", .{ .syntax = syntaxOf(""), .diagnostics = &d }));
     try expect.equal(parse_mod.Reason.repetition_count_too_large, d.reason);
-    try expect.failure(error.Invalid, parse_mod.parse(arena_state.allocator(), .init("a"), .{ .dialect = .ecmascript, .ignore_whitespace = true }, .{}, &d));
+    try expect.failure(error.Invalid, parse_mod.parse(arena_state.allocator(), "a", .{ .syntax = .{ .dialect = .ecmascript, .ignore_whitespace = true }, .diagnostics = &d }));
     try expect.equal(parse_mod.Reason.syntax_not_in_dialect, d.reason);
-    try expect.failure(error.Invalid, parse_mod.parse(arena_state.allocator(), .init("a"), .{ .unicode_sets = true }, .{}, &d));
+    try expect.failure(error.Invalid, parse_mod.parse(arena_state.allocator(), "a", .{ .syntax = .{ .unicode_sets = true }, .diagnostics = &d }));
 }
 
 const alphabet = "ab()[]{}|*+?^$.\\-&!:<>=,0123456789dDsSwWpPbBkqcxuLn_ ";
@@ -609,8 +609,8 @@ fn anyPattern(_: void, case: *shakedown.Case) !void {
     for (pattern) |*b| b.* = if (raw) shakedown.gen.intRange(s, u8, 0, 255) else alphabet[shakedown.gen.intRange(s, usize, 0, alphabet.len - 1)];
     const flags = flag_sets[shakedown.gen.intRange(s, usize, 0, flag_sets.len - 1)];
     case.note("/{s}/{s}", .{ pattern, flags });
-    var d: parse_mod.Diagnostic = .{};
-    const valid = try ecma.validate(case.gpa, .init(pattern), flags, .{ .nesting = .literal(1024) }, &d);
+    var d: parse_mod.Diagnostics = .{};
+    const valid = try ecma.validate(case.gpa, pattern, flags, .{ .limits = .{ .nesting = .literal(1024) }, .diagnostics = &d });
     if (!valid) {
         try testing.expect(d.reason != .none);
         try testing.expect(d.span.start <= d.span.end and d.span.end <= pattern.len);
@@ -618,7 +618,7 @@ fn anyPattern(_: void, case: *shakedown.Case) !void {
     // Compiling reads what validating reads, but for counts past the limit.
     var arena_state: std.heap.ArenaAllocator = .init(case.gpa);
     defer arena_state.deinit();
-    if (parse_mod.parse(arena_state.allocator(), .init(pattern), syntaxOf(flags), .{ .nesting = .literal(1024), .repetition = .literal(100_000) }, &d)) |ast| {
+    if (parse_mod.parse(arena_state.allocator(), pattern, .{ .syntax = syntaxOf(flags), .limits = .{ .nesting = .literal(1024), .repetition = .literal(100_000) }, .diagnostics = &d })) |ast| {
         try testing.expect(valid);
         for (ast.nodes) |node| try testing.expect(node.span.start <= node.span.end and node.span.end <= pattern.len);
     } else |err| switch (err) {

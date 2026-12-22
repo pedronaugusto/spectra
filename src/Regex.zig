@@ -38,7 +38,7 @@ const oracle = @import("oracle.zig");
 
 pub const Span = pikevm.Span;
 pub const Input = pikevm.Input;
-pub const Diagnostic = diagnostic_zig.Diagnostic;
+pub const Diagnostics = diagnostic_zig.Diagnostics;
 
 gpa: Allocator,
 nfa: Nfa,
@@ -158,7 +158,7 @@ pub const Options = struct {
     syntax: Syntax = .{},
     limits: Limits = .{},
     /// Where a refused pattern was refused, and why.
-    diagnostic: ?*Diagnostic = null,
+    diagnostics: ?*Diagnostics = null,
     /// Whether searches skip ahead with a prefilter where the pattern's literals give one: off
     /// only to compare the paths.
     prefilter: bool = true,
@@ -166,13 +166,14 @@ pub const Options = struct {
 
 pub const CompileError = error{ OutOfMemory, Invalid, Unsupported, TooLarge };
 
-pub fn compile(gpa: Allocator, pattern: aegis.input.Untrusted([]const u8), options: Options) CompileError!Regex {
+/// Compiles `pattern`, which is read during the call and not kept.
+pub fn compile(gpa: Allocator, pattern: []const u8, options: Options) CompileError!Regex {
     var scratch: std.heap.ArenaAllocator = .init(gpa);
     defer scratch.deinit();
     const a = scratch.allocator();
     const ast = try a.create(Ast);
-    ast.* = try parse_mod.parse(a, pattern, options.syntax, options.limits, options.diagnostic);
-    const hir = try translate_mod.translate(a, ast, options.syntax, options.limits, options.diagnostic);
+    ast.* = try parse_mod.parse(a, pattern, .{ .syntax = options.syntax, .limits = options.limits, .diagnostics = options.diagnostics });
+    const hir = try translate_mod.translate(a, ast, options.syntax, options.limits, options.diagnostics);
     const whole = ast.node(ast.root).span;
     if (hir.lookarounds > 0) return compileLookaround(gpa, a, &hir, options, whole);
     const nfa = try compile_mod.compile(gpa, &hir, .{
@@ -180,7 +181,7 @@ pub fn compile(gpa: Allocator, pattern: aegis.input.Untrusted([]const u8), optio
         .utf8 = options.syntax.utf8,
         .span = whole,
         .ecma = options.syntax.dialect == .ecmascript,
-    }, options.diagnostic);
+    }, options.diagnostics);
     errdefer {
         var held = nfa;
         held.deinit(gpa);
@@ -208,7 +209,7 @@ pub fn compile(gpa: Allocator, pattern: aegis.input.Untrusted([]const u8), optio
     if (inner != null) strategy = .reverse_inner;
     // What each search's cache would hold, refused before any is made.
     if (aegis.units.Bytes(usize).fromRaw(cacheBytesOf(&nfa, if (dfa) |*d| d else null, if (reverse) |*r| &r.dfa else null, backtracker, if (inner) |*i| &i.dfa else null) orelse std.math.maxInt(usize)).compare(options.limits.cache) == .gt) {
-        if (options.diagnostic) |d| d.* = .{ .span = whole, .reason = .cache_too_large };
+        if (options.diagnostics) |d| d.* = .{ .span = whole, .reason = .cache_too_large };
         return error.TooLarge;
     }
     const stepper = lazy.build(&nfa, options.limits.lazy_dfa.raw(), .forward, .all);
@@ -219,12 +220,12 @@ pub fn compile(gpa: Allocator, pattern: aegis.input.Untrusted([]const u8), optio
 /// oracle's plans, and each positive lookaround's body with its groups (`Look`).
 fn compileLookaround(gpa: Allocator, arena: Allocator, hir: *const Hir, options: Options, whole: Ast.Span) CompileError!Regex {
     const ecma = options.syntax.dialect == .ecmascript;
-    var nfa = try compile_mod.compile(gpa, hir, .{ .limits = options.limits, .utf8 = options.syntax.utf8, .span = whole, .ecma = ecma, .lookaround = true }, options.diagnostic);
+    var nfa = try compile_mod.compile(gpa, hir, .{ .limits = options.limits, .utf8 = options.syntax.utf8, .span = whole, .ecma = ecma, .lookaround = true }, options.diagnostics);
     errdefer nfa.deinit(gpa);
     const plan_options: oracle.PlanOptions = .{ .limits = options.limits, .utf8 = options.syntax.utf8, .span = whole };
     var search_options = plan_options;
     search_options.layout = .{ .store_nested = true };
-    var search = try oracle.plan(gpa, hir, search_options, options.diagnostic);
+    var search = try oracle.plan(gpa, hir, search_options, options.diagnostics);
     errdefer search.deinit(gpa);
     var stream = try search.view(gpa, .{ .main = .forward, .store_nested = true });
     errdefer stream.deinit(gpa);
@@ -244,7 +245,7 @@ fn compileLookaround(gpa: Allocator, arena: Allocator, hir: *const Hir, options:
     const scan: oracle.Scan = if (ahead > behind) .backward else .forward;
     var match = try search.view(gpa, .{ .main = scan });
     errdefer match.deinit(gpa);
-    var match_nfa = try compile_mod.compile(gpa, hir, .{ .limits = options.limits, .utf8 = options.syntax.utf8, .span = whole, .strings = true, .lookaround = true, .reverse = scan == .backward, .reverse_unanchored = scan == .backward }, options.diagnostic);
+    var match_nfa = try compile_mod.compile(gpa, hir, .{ .limits = options.limits, .utf8 = options.syntax.utf8, .span = whole, .strings = true, .lookaround = true, .reverse = scan == .backward, .reverse_unanchored = scan == .backward }, options.diagnostics);
     errdefer match_nfa.deinit(gpa);
     var stream_combined = try lazy.combine(gpa, &nfa, &stream, null, .forward);
     errdefer stream_combined.deinit(gpa);
@@ -286,7 +287,7 @@ fn compileLookaround(gpa: Allocator, arena: Allocator, hir: *const Hir, options:
     };
     var re: Regex = .{ .gpa = gpa, .nfa = nfa, .dfa = null, .reverse = null, .strategy = .pikevm, .backtracker = null, .onepass = null, .prefilter = null, .suffix = null, .inner = null, .look = look, .dialect = options.syntax.dialect };
     if (aegis.units.Bytes(usize).fromRaw(re.cacheBytesChecked() orelse std.math.maxInt(usize)).compare(options.limits.cache) == .gt) {
-        if (options.diagnostic) |d| d.* = .{ .span = whole, .reason = .cache_too_large };
+        if (options.diagnostics) |d| d.* = .{ .span = whole, .reason = .cache_too_large };
         return error.TooLarge;
     }
     return re;
@@ -326,7 +327,7 @@ fn bodiesOf(gpa: Allocator, arena: Allocator, hir: *const Hir, options: Options,
                 .lookaround = true,
                 .body = true,
                 .backward = scan == .backward,
-            }, options.diagnostic);
+            }, options.diagnostics);
             bodies[la.index] = .{ .nfa = nfa, .scan = scan, .slot = range[0] * 2, .groups = range };
         },
         else => {},

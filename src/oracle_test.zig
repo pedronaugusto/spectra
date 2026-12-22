@@ -22,7 +22,7 @@ const ecma: Syntax = .{ .dialect = .ecmascript, .unicode = true };
 
 fn hirOf(a: std.mem.Allocator, pattern: []const u8) !Hir {
     const ast = try a.create(Ast);
-    ast.* = try parse_mod.parse(a, .init(pattern), ecma, .{}, null);
+    ast.* = try parse_mod.parse(a, pattern, .{ .syntax = ecma });
     return translate_mod.translate(a, ast, ecma, .{}, null);
 }
 
@@ -107,7 +107,7 @@ fn anyRows(_: void, case: *shakedown.Case) !void {
     var text: std.ArrayList(u8) = .empty;
     try grammar.writeLookaround(s, &text, a, 4);
     const ast = try a.create(Ast);
-    ast.* = parse_mod.parse(a, .init(text.items), ecma, .{}, null) catch return;
+    ast.* = parse_mod.parse(a, text.items, .{ .syntax = ecma }) catch return;
     const hir = translate_mod.translate(a, ast, ecma, .{}, null) catch return;
     if (hir.lookarounds == 0) return;
     var hay: std.ArrayList(u8) = .empty;

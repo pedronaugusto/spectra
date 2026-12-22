@@ -6,6 +6,14 @@ follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Breaking
+
+- `Regex.compile`, `Set.compile`, `syntax.parse` and `ecmascript.validate` take `[]const u8`:
+  `Regex.compile(gpa, "a+", .{})`.
+- `Options.diagnostic` is `diagnostics`, and `Diagnostic` (`Regex`'s and `syntax`'s) is `Diagnostics`.
+- `ecmascript.validate` and `syntax.parse` take options (`ValidateOptions`, `ParseOptions`) in place of their limits,
+  syntax and diagnostic arguments.
+
 ## [0.1.1] - 2026-12-20
 
 ### Changed

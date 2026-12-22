@@ -154,8 +154,8 @@ test "V8's verdicts, through the ECMAScript dialect" {
         };
         if (held == null) {
             const ra = compiled.next();
-            var d: Regex.Diagnostic = .{};
-            var re = Regex.compile(ra, .init(case.pattern), .{ .syntax = syntaxOf(case.flags), .diagnostic = &d }) catch |err| {
+            var d: Regex.Diagnostics = .{};
+            var re = Regex.compile(ra, case.pattern, .{ .syntax = syntaxOf(case.flags), .diagnostics = &d }) catch |err| {
                 if (err == error.Unsupported and d.reason == .unsupported_code_unit_split) {
                     tally.refused_code_unit_split += 1;
                     continue;
@@ -169,12 +169,12 @@ test "V8's verdicts, through the ECMAScript dialect" {
                 if (!re.engines().lazy_dfa) tally.no_lazy_dfa += 1;
                 if (!re.engines().reverse_dfa) tally.no_reverse_dfa += 1;
             } else tally.lookaround_patterns += 1;
-            var alone = try Regex.compile(ra, .init(case.pattern), .{ .syntax = syntaxOf(case.flags), .limits = .{ .lazy_dfa = .fromRaw(0), .backtrack = .fromRaw(0), .onepass = .fromRaw(0) }, .prefilter = false });
+            var alone = try Regex.compile(ra, case.pattern, .{ .syntax = syntaxOf(case.flags), .limits = .{ .lazy_dfa = .fromRaw(0), .backtrack = .fromRaw(0), .onepass = .fromRaw(0) }, .prefilter = false });
             errdefer alone.deinit();
             try testing.expect(!alone.engines().lazy_dfa and !alone.engines().backtrack and !alone.engines().onepass and !alone.engines().prefilter);
             const p = pattern_state.allocator();
             const ast = try p.create(@import("syntax/Ast.zig"));
-            ast.* = try parse.parse(p, .init(case.pattern), syntaxOf(case.flags), .{}, null);
+            ast.* = try parse.parse(p, case.pattern, .{ .syntax = syntaxOf(case.flags) });
             const hir = try translate.translate(p, ast, syntaxOf(case.flags), .{}, null);
             var c = try re.cache(ra);
             errdefer c.deinit();
@@ -315,7 +315,7 @@ fn anyOracle(_: void, case: *shakedown.Case) !void {
     var haystack: std.ArrayList(u8) = .empty;
     for (0..shakedown.gen.intRange(s, usize, 0, 6)) |_| try haystack.appendSlice(a, pieces[shakedown.gen.intRange(s, usize, 0, pieces.len - 1)]);
     case.note("/{s}/{s} on {any}", .{ pattern, flags, haystack.items });
-    var re = Regex.compile(case.gpa, .init(pattern), .{ .syntax = syntaxOf(flags) }) catch |err| switch (err) {
+    var re = Regex.compile(case.gpa, pattern, .{ .syntax = syntaxOf(flags) }) catch |err| switch (err) {
         error.Invalid, error.Unsupported, error.TooLarge => return,
         error.OutOfMemory => return err,
     };
@@ -323,7 +323,7 @@ fn anyOracle(_: void, case: *shakedown.Case) !void {
     var cache = try re.cache(case.gpa);
     defer cache.deinit();
     const ast = try a.create(@import("syntax/Ast.zig"));
-    ast.* = try parse.parse(a, .init(pattern), syntaxOf(flags), .{}, null);
+    ast.* = try parse.parse(a, pattern, .{ .syntax = syntaxOf(flags) });
     const hir = try translate.translate(a, ast, syntaxOf(flags), .{}, null);
     const said = ecma.exec(a, &hir, haystack.items, 100_000) catch |err| switch (err) {
         error.Budget => return,

@@ -24,7 +24,7 @@ search allocates:
 const spectra = @import("spectra");
 
 // Compiled once, searched by any number of threads, each with a cache of its own.
-var re = try spectra.Regex.compile(gpa, .init("(\\w+)@(\\w+)\\.com"), .{});
+var re = try spectra.Regex.compile(gpa, "(\\w+)@(\\w+)\\.com", .{});
 defer re.deinit();
 var cache = try re.cache(gpa);
 defer cache.deinit();
@@ -52,7 +52,7 @@ const spectra = @import("spectra");
 
 // ECMAScript's dialect, as JSON Schema's `pattern` and JavaScript read it: an iteration
 // that matches empty fails, as ECMA-262 says, so `(|a)+` on "a" is "a", as in V8.
-var re = try spectra.Regex.compile(gpa, .init("(|a)+"), .{ .syntax = .{ .dialect = .ecmascript, .unicode = true } });
+var re = try spectra.Regex.compile(gpa, "(|a)+", .{ .syntax = .{ .dialect = .ecmascript, .unicode = true } });
 defer re.deinit();
 var cache = try re.cache(gpa);
 defer cache.deinit();
@@ -60,7 +60,7 @@ const m = (try re.find(&cache, .of("a"))).?;
 std.debug.assert(m.start == 0);
 std.debug.assert(m.end == 1);
 // Whether a pattern is valid ECMA-262, whatever spectra runs.
-std.debug.assert(try spectra.ecmascript.validate(gpa, .init("(?<year>\\d{4})-\\k<year>"), "u", .{}, null));
+std.debug.assert(try spectra.ecmascript.validate(gpa, "(?<year>\\d{4})-\\k<year>", "u", .{}));
 ```
 <!-- END GENERATED -->
 
@@ -72,8 +72,8 @@ const spectra = @import("spectra");
 
 // What spectra cannot run in linear time is refused by name, with where: here an
 // ECMAScript backreference, valid ECMA-262 but not regular.
-var d: spectra.Regex.Diagnostic = .{};
-const got = spectra.Regex.compile(gpa, .init("(a)\\1"), .{ .syntax = .{ .dialect = .ecmascript }, .diagnostic = &d });
+var d: spectra.Regex.Diagnostics = .{};
+const got = spectra.Regex.compile(gpa, "(a)\\1", .{ .syntax = .{ .dialect = .ecmascript }, .diagnostics = &d });
 std.debug.assert(got == error.Unsupported);
 std.debug.assert(d.reason == .unsupported_backreference);
 std.debug.assert(d.span.start == 3);

@@ -45,7 +45,7 @@ const Ast = @import("../syntax/Ast.zig");
 const diagnostic_zig = @import("../syntax/diagnostic.zig");
 const Nfa = @import("../Nfa.zig");
 const utf8 = @import("utf8.zig");
-const Diagnostic = diagnostic_zig.Diagnostic;
+const Diagnostics = diagnostic_zig.Diagnostics;
 const Reason = diagnostic_zig.Reason;
 
 pub const Error = error{ OutOfMemory, Unsupported, TooLarge };
@@ -80,13 +80,13 @@ pub const Options = struct {
 };
 
 /// The automaton of `hir`, owned by the caller (`Nfa.deinit`).
-pub fn compile(gpa: Allocator, hir: *const Hir, options: Options, diagnostic: ?*Diagnostic) Error!Nfa {
+pub fn compile(gpa: Allocator, hir: *const Hir, options: Options, diagnostics: ?*Diagnostics) Error!Nfa {
     var spent: usize = 0;
-    return compileCounted(gpa, hir, options, diagnostic, &spent);
+    return compileCounted(gpa, hir, options, diagnostics, &spent);
 }
 
 /// `compile`, and in `spent` the bytes it was charged for, refused or not.
-pub fn compileCounted(gpa: Allocator, hir: *const Hir, options: Options, diagnostic: ?*Diagnostic, spent: *usize) Error!Nfa {
+pub fn compileCounted(gpa: Allocator, hir: *const Hir, options: Options, diagnostics: ?*Diagnostics, spent: *usize) Error!Nfa {
     var scratch: std.heap.ArenaAllocator = .init(gpa);
     defer scratch.deinit();
     const limit = options.limits.nfa;
@@ -109,11 +109,11 @@ pub fn compileCounted(gpa: Allocator, hir: *const Hir, options: Options, diagnos
     };
     const starts = c.run() catch |err| switch (err) {
         error.OutOfMemory => if (charged.over)
-            return refuse(diagnostic, options.span, .nfa_too_large, error.TooLarge)
+            return refuse(diagnostics, options.span, .nfa_too_large, error.TooLarge)
         else
             return error.OutOfMemory,
-        error.TooLarge => return refuse(diagnostic, options.span, .nfa_too_large, error.TooLarge),
-        error.Unsupported => return refuse(diagnostic, options.span, .unsupported_lookaround, error.Unsupported),
+        error.TooLarge => return refuse(diagnostics, options.span, .nfa_too_large, error.TooLarge),
+        error.Unsupported => return refuse(diagnostics, options.span, .unsupported_lookaround, error.Unsupported),
     };
     return c.b.finish(gpa, c.scratch, starts, if (c.captures) hir else null, options.utf8, 1);
 }
@@ -122,7 +122,7 @@ pub fn compileCounted(gpa: Allocator, hir: *const Hir, options: Options, diagnos
 /// no groups but the whole match, an anchored start choosing among the patterns in index order,
 /// and an unanchored one before it. `Limits.nfa` bounds the whole. A refusal points at the
 /// set as a whole (`options.span`).
-pub fn compileSet(gpa: Allocator, hirs: []const Hir, options: Options, diagnostic: ?*Diagnostic) Error!Nfa {
+pub fn compileSet(gpa: Allocator, hirs: []const Hir, options: Options, diagnostics: ?*Diagnostics) Error!Nfa {
     aegis.assert.invariant(!options.reverse, "a set's automaton reads forward");
     var scratch: std.heap.ArenaAllocator = .init(gpa);
     defer scratch.deinit();
@@ -130,11 +130,11 @@ pub fn compileSet(gpa: Allocator, hirs: []const Hir, options: Options, diagnosti
     var b: Builder = .{ .gpa = charged.allocator() };
     const starts = runSet(scratch.allocator(), &b, hirs, options.ecma) catch |err| switch (err) {
         error.OutOfMemory => if (charged.over)
-            return refuse(diagnostic, options.span, .nfa_too_large, error.TooLarge)
+            return refuse(diagnostics, options.span, .nfa_too_large, error.TooLarge)
         else
             return error.OutOfMemory,
-        error.TooLarge => return refuse(diagnostic, options.span, .nfa_too_large, error.TooLarge),
-        error.Unsupported => return refuse(diagnostic, options.span, .unsupported_lookaround, error.Unsupported),
+        error.TooLarge => return refuse(diagnostics, options.span, .nfa_too_large, error.TooLarge),
+        error.Unsupported => return refuse(diagnostics, options.span, .unsupported_lookaround, error.Unsupported),
     };
     return b.finish(gpa, scratch.allocator(), starts, null, options.utf8, @intCast(hirs.len));
 }
@@ -164,8 +164,8 @@ fn runSet(scratch: Allocator, b: *Builder, hirs: []const Hir, ecma: bool) BuildE
     return .{ .anchored = start, .unanchored = unanchored, .empty_ok = empty_ok, .end_anchored = end_anchored };
 }
 
-fn refuse(diagnostic: ?*Diagnostic, span: Ast.Span, reason: Reason, err: Error) Error {
-    if (diagnostic) |d| d.* = .{ .span = span, .reason = reason };
+fn refuse(diagnostics: ?*Diagnostics, span: Ast.Span, reason: Reason, err: Error) Error {
+    if (diagnostics) |d| d.* = .{ .span = span, .reason = reason };
     return err;
 }
 

@@ -13,41 +13,38 @@ const ecma = @import("ecma.zig");
 const diagnostic_zig = @import("diagnostic.zig");
 
 pub const Error = diagnostic_zig.Error;
-pub const Diagnostic = diagnostic_zig.Diagnostic;
+pub const Diagnostics = diagnostic_zig.Diagnostics;
 pub const Reason = diagnostic_zig.Reason;
 
-/// Parses `pattern` as `syntax.dialect` writes it, its nodes in `arena`, which the `Ast`
-/// borrows, and the pattern too.
-pub fn parse(arena: Allocator, pattern: aegis.input.Untrusted([]const u8), syntax: Syntax, limits: Limits, diagnostic: ?*Diagnostic) Error!Ast {
-    return pattern.parse(Context{ .arena = arena, .syntax = syntax, .limits = limits, .diagnostic = diagnostic }, parseTrusted);
-}
-
-const Context = struct {
-    arena: Allocator,
-    syntax: Syntax,
-    limits: Limits,
-    diagnostic: ?*Diagnostic,
+pub const ParseOptions = struct {
+    syntax: Syntax = .{},
+    limits: Limits = .{},
+    /// Where a refused pattern was refused, and why.
+    diagnostics: ?*Diagnostics = null,
 };
 
-fn parseTrusted(c: Context, pattern: []const u8) Error!Ast {
-    if (aegis.units.Bytes(usize).fromRaw(pattern.len).compare(c.limits.pattern.convert(usize)) == .gt) {
-        if (c.diagnostic) |d| d.* = .{ .span = .{ .start = 0, .end = 0 }, .reason = .pattern_too_long };
+/// Parses `pattern` as `options.syntax.dialect` writes it, its nodes in `arena`, which the
+/// `Ast` borrows, and the pattern too.
+pub fn parse(arena: Allocator, pattern: []const u8, options: ParseOptions) Error!Ast {
+    if (aegis.units.Bytes(usize).fromRaw(pattern.len).compare(options.limits.pattern.convert(usize)) == .gt) {
+        if (options.diagnostics) |d| d.* = .{ .span = .{ .start = 0, .end = 0 }, .reason = .pattern_too_long };
         return error.TooLarge;
     }
-    switch (c.syntax.dialect) {
+    const syntax = options.syntax;
+    switch (syntax.dialect) {
         .ecmascript => {
-            if (c.syntax.ignore_whitespace or c.syntax.swap_greed or !c.syntax.utf8) return notInDialect(c);
-            const mode: ecma.Mode = if (c.syntax.unicode_sets) .unicode_sets else if (c.syntax.unicode) .unicode else .annex_b;
-            return ecma.read(c.arena, pattern, mode, c.limits, c.diagnostic);
+            if (syntax.ignore_whitespace or syntax.swap_greed or !syntax.utf8) return notInDialect(options.diagnostics);
+            const mode: ecma.Mode = if (syntax.unicode_sets) .unicode_sets else if (syntax.unicode) .unicode else .annex_b;
+            return ecma.read(arena, pattern, mode, options.limits, options.diagnostics);
         },
-        .rust => if (c.syntax.unicode_sets) return notInDialect(c),
+        .rust => if (syntax.unicode_sets) return notInDialect(options.diagnostics),
     }
-    var p: Parser = .{ .arena = c.arena, .pattern = pattern, .limits = c.limits, .diagnostic = c.diagnostic };
-    return p.run(c.syntax.ignore_whitespace);
+    var p: Parser = .{ .arena = arena, .pattern = pattern, .limits = options.limits, .diagnostics = options.diagnostics };
+    return p.run(syntax.ignore_whitespace);
 }
 
-fn notInDialect(c: Context) error{Invalid} {
-    if (c.diagnostic) |d| d.* = .{ .span = .{ .start = 0, .end = 0 }, .reason = .syntax_not_in_dialect };
+fn notInDialect(diagnostics: ?*Diagnostics) error{Invalid} {
+    if (diagnostics) |d| d.* = .{ .span = .{ .start = 0, .end = 0 }, .reason = .syntax_not_in_dialect };
     return error.Invalid;
 }
 
@@ -73,7 +70,7 @@ const Parser = struct {
     arena: Allocator,
     pattern: []const u8,
     limits: Limits,
-    diagnostic: ?*Diagnostic,
+    diagnostics: ?*Diagnostics,
     at: u32 = 0,
     nodes: std.ArrayList(Ast.Node) = .empty,
     class_items: std.ArrayList(Ast.ClassItem) = .empty,
@@ -82,12 +79,12 @@ const Parser = struct {
     names: std.ArrayList([]const u8) = .empty,
 
     fn fail(p: *Parser, start: u32, stop: u32, reason: Reason) error{Invalid} {
-        if (p.diagnostic) |d| d.* = .{ .span = .{ .start = start, .end = stop }, .reason = reason };
+        if (p.diagnostics) |d| d.* = .{ .span = .{ .start = start, .end = stop }, .reason = reason };
         return error.Invalid;
     }
 
     fn tooLarge(p: *Parser, start: u32, reason: Reason) error{TooLarge} {
-        if (p.diagnostic) |d| d.* = .{ .span = .{ .start = start, .end = p.at }, .reason = reason };
+        if (p.diagnostics) |d| d.* = .{ .span = .{ .start = start, .end = p.at }, .reason = reason };
         return error.TooLarge;
     }
 

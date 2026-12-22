@@ -20,7 +20,7 @@ const gpa = testing.allocator;
 const ecma: Syntax = .{ .dialect = .ecmascript };
 
 fn compiled(pattern: []const u8, syntax: Syntax) !Regex {
-    return Regex.compile(gpa, .init(pattern), .{ .syntax = syntax });
+    return Regex.compile(gpa, pattern, .{ .syntax = syntax });
 }
 
 test "is-match, find, captures and names" {
@@ -141,14 +141,14 @@ test "an ECMAScript iteration past the minimum that matches empty fails; Rust's 
 }
 
 test "a refused pattern says where and why" {
-    var d: Regex.Diagnostic = .{};
-    try expect.failure(error.Invalid, Regex.compile(gpa, .init("a(b"), .{ .diagnostic = &d }));
+    var d: Regex.Diagnostics = .{};
+    try expect.failure(error.Invalid, Regex.compile(gpa, "a(b", .{ .diagnostics = &d }));
     try testing.expect(d.reason != .none);
     d = .{};
-    try expect.failure(error.Unsupported, Regex.compile(gpa, .init("(a)\\1"), .{ .syntax = ecma, .diagnostic = &d }));
-    try expect.equal(Regex.Diagnostic{ .span = .{ .start = 3, .end = 5 }, .reason = .unsupported_backreference }, d);
+    try expect.failure(error.Unsupported, Regex.compile(gpa, "(a)\\1", .{ .syntax = ecma, .diagnostics = &d }));
+    try expect.equal(Regex.Diagnostics{ .span = .{ .start = 3, .end = 5 }, .reason = .unsupported_backreference }, d);
     d = .{};
-    try expect.failure(error.TooLarge, Regex.compile(gpa, .init("(?:\\pL{1000}){1000}"), .{ .diagnostic = &d }));
+    try expect.failure(error.TooLarge, Regex.compile(gpa, "(?:\\pL{1000}){1000}", .{ .diagnostics = &d }));
 }
 
 // The PikeVM against the backtracker.
@@ -175,7 +175,7 @@ fn anyAgreement(_: void, case: *shakedown.Case) !void {
     // or the stack fills.
     const budgets = [_]usize{ 256 << 10, 4 << 10, 512, 160, 128 };
     const budget = budgets[shakedown.gen.intRange(s, usize, 0, budgets.len - 1)];
-    var re = Regex.compile(case.gpa, .init(pattern), .{ .syntax = syntax, .limits = .{ .lazy_dfa = .fromRaw(store), .backtrack = .fromRaw(budget) } }) catch |err| switch (err) {
+    var re = Regex.compile(case.gpa, pattern, .{ .syntax = syntax, .limits = .{ .lazy_dfa = .fromRaw(store), .backtrack = .fromRaw(budget) } }) catch |err| switch (err) {
         error.Invalid, error.Unsupported, error.TooLarge => return,
         error.OutOfMemory => return err,
     };
@@ -287,7 +287,7 @@ fn anyLazy(_: void, case: *shakedown.Case) !void {
     const bits = [_][]const u8{ "a", "b", "a", "b", "\n", "_", " ", "\u{e9}" };
     for (0..shakedown.gen.intRange(s, usize, 0, 24)) |_| try haystack.appendSlice(a, bits[shakedown.gen.intRange(s, usize, 0, bits.len - 1)]);
     case.note("/{s}/ {any} store {d} on {any}", .{ out.items, syntax, store, haystack.items });
-    var re = Regex.compile(case.gpa, .init(out.items), .{ .syntax = syntax, .limits = .{ .lazy_dfa = .fromRaw(store) } }) catch |err| switch (err) {
+    var re = Regex.compile(case.gpa, out.items, .{ .syntax = syntax, .limits = .{ .lazy_dfa = .fromRaw(store) } }) catch |err| switch (err) {
         error.Invalid, error.Unsupported, error.TooLarge => return,
         error.OutOfMemory => return err,
     };
@@ -420,7 +420,7 @@ test "a search's work is linear in the haystack on what makes a backtracker expo
 
 test "a cache holds what Limits.cache bounds: counted once, refused at compile past it" {
     // What Cache.init allocates is the figure the compiler checked, byte for byte.
-    var re = try Regex.compile(testing.allocator, .init("(a)(b)+(?:c|d|e)\\w{3}"), .{});
+    var re = try Regex.compile(testing.allocator, "(a)(b)+(?:c|d|e)\\w{3}", .{});
     defer re.deinit();
     const want = re.cacheBytes();
     try testing.expect(re.engines().lazy_dfa);
@@ -431,20 +431,20 @@ test "a cache holds what Limits.cache bounds: counted once, refused at compile p
 
     // At the figure it compiles; a byte under it is refused by name.
     const at: Limits = .{ .cache = .fromRaw(want) };
-    var held = try Regex.compile(testing.allocator, .init("(a)(b)+(?:c|d|e)\\w{3}"), .{ .limits = at });
+    var held = try Regex.compile(testing.allocator, "(a)(b)+(?:c|d|e)\\w{3}", .{ .limits = at });
     held.deinit();
-    var d: Regex.Diagnostic = .{};
+    var d: Regex.Diagnostics = .{};
     const under: Limits = .{ .cache = .fromRaw(want - 1) };
-    try expect.failure(error.TooLarge, Regex.compile(testing.allocator, .init("(a)(b)+(?:c|d|e)\\w{3}"), .{ .limits = under, .diagnostic = &d }));
+    try expect.failure(error.TooLarge, Regex.compile(testing.allocator, "(a)(b)+(?:c|d|e)\\w{3}", .{ .limits = under, .diagnostics = &d }));
     try expect.equal(.cache_too_large, d.reason);
 
     // Many groups in a row: the slot tables grow as states times groups. 300 fit the default,
     // 500 do not.
     var a: std.heap.ArenaAllocator = .init(testing.allocator);
     defer a.deinit();
-    var few = try Regex.compile(testing.allocator, .init(try repeatText(a.allocator(), "(a)", 300)), .{});
+    var few = try Regex.compile(testing.allocator, try repeatText(a.allocator(), "(a)", 300), .{});
     few.deinit();
-    try expect.failure(error.TooLarge, Regex.compile(testing.allocator, .init(try repeatText(a.allocator(), "(a)", 500)), .{ .diagnostic = &d }));
+    try expect.failure(error.TooLarge, Regex.compile(testing.allocator, try repeatText(a.allocator(), "(a)", 500), .{ .diagnostics = &d }));
     try expect.equal(.cache_too_large, d.reason);
 }
 
@@ -460,9 +460,9 @@ test "a lazy DFA that clears too often gives up, the PikeVM searches the span fr
     // (a|b)*a(a|b){20} has a DFA state for each of the last 21 bytes' a and b: on random a and b
     // nearly every byte builds one, and a store of 64 KiB holds some hundreds.
     const pattern = "(a|b)*a(a|b){20}";
-    var re = try Regex.compile(gpa, .init(pattern), .{ .limits = .{ .lazy_dfa = .literal("64KiB") } });
+    var re = try Regex.compile(gpa, pattern, .{ .limits = .{ .lazy_dfa = .literal("64KiB") } });
     defer re.deinit();
-    var alone = try Regex.compile(gpa, .init(pattern), .{ .limits = .{ .lazy_dfa = .fromRaw(0), .backtrack = .fromRaw(0), .onepass = .fromRaw(0) }, .prefilter = false });
+    var alone = try Regex.compile(gpa, pattern, .{ .limits = .{ .lazy_dfa = .fromRaw(0), .backtrack = .fromRaw(0), .onepass = .fromRaw(0) }, .prefilter = false });
     defer alone.deinit();
     try testing.expect(re.engines().lazy_dfa and !alone.engines().lazy_dfa);
     var alone_cache = try alone.cache(gpa);
@@ -494,7 +494,7 @@ test "a reverse lazy DFA that gives up leaves the start to the PikeVM, over the 
     // counts, so the state holds which of the last twenty-one bytes read were an a: on random a
     // and b nearly every byte builds one.
     const pattern = "(a|b){20}a(a|b)*";
-    var re = try Regex.compile(gpa, .init(pattern), .{ .limits = .{ .lazy_dfa = .literal("64KiB") } });
+    var re = try Regex.compile(gpa, pattern, .{ .limits = .{ .lazy_dfa = .literal("64KiB") } });
     defer re.deinit();
     try expect.equal(Regex.Engines{ .lazy_dfa = true, .reverse_dfa = true, .backtrack = true, .onepass = true, .prefilter = true }, re.engines());
     const big = try gpa.alloc(u8, 64 * 1024);
@@ -533,7 +533,7 @@ test "the reverse lazy DFA finds where the leftmost-first match starts, with eac
     };
     for (cases) |case| {
         // No prefilter: a literal pattern would be the prefilter's alone.
-        var re = try Regex.compile(gpa, .init(case.pattern), .{ .syntax = case.syntax, .prefilter = false });
+        var re = try Regex.compile(gpa, case.pattern, .{ .syntax = case.syntax, .prefilter = false });
         defer re.deinit();
         var cache = try re.cache(gpa);
         defer cache.deinit();
@@ -550,7 +550,7 @@ test "a look that needs more than a byte quits the lazy DFA on a byte past 0x7f,
     };
     for (cases) |case| {
         // No prefilter: it would skip to the candidate past the wide byte, and nothing would quit.
-        var re = try Regex.compile(gpa, .init(case.pattern), .{ .syntax = case.syntax, .prefilter = false });
+        var re = try Regex.compile(gpa, case.pattern, .{ .syntax = case.syntax, .prefilter = false });
         defer re.deinit();
         var cache = try re.cache(gpa);
         defer cache.deinit();
@@ -569,14 +569,14 @@ test "a look that needs more than a byte quits the lazy DFA on a byte past 0x7f,
 }
 
 test "a store too small for the fewest states leaves the pattern no lazy DFA, and says so" {
-    var re = try Regex.compile(gpa, .init("a+b"), .{ .limits = .{ .lazy_dfa = .fromRaw(64) } });
+    var re = try Regex.compile(gpa, "a+b", .{ .limits = .{ .lazy_dfa = .fromRaw(64) } });
     defer re.deinit();
     try expect.equal(Regex.Engines{ .lazy_dfa = false, .reverse_dfa = false, .backtrack = true, .onepass = true, .prefilter = false }, re.engines());
     var cache = try re.cache(gpa);
     defer cache.deinit();
     try expect.equal(Regex.Span{ .start = 1, .end = 4 }, (try re.find(&cache, .of("xaab"))).?);
     try expect.equal(.pikevm, cache.last);
-    var roomy = try Regex.compile(gpa, .init("a+b"), .{});
+    var roomy = try Regex.compile(gpa, "a+b", .{});
     defer roomy.deinit();
     try expect.equal(Regex.Engines{ .lazy_dfa = true, .reverse_dfa = true, .backtrack = true, .onepass = true, .prefilter = false }, roomy.engines());
 }
@@ -725,7 +725,7 @@ test "the bounded backtracker explores each state and position once, and leaves 
         try testing.expect(cache.back.?.explored <= re.backtracker.?.threads * (h.len + 1));
     }
     // A span longer than the bits hold is the PikeVM's; one that fits, the backtracker's.
-    var re = try Regex.compile(gpa, .init("(a|ab)+"), .{ .limits = .{ .backtrack = .literal("4KiB") } });
+    var re = try Regex.compile(gpa, "(a|ab)+", .{ .limits = .{ .backtrack = .literal("4KiB") } });
     defer re.deinit();
     var cache = try re.cache(gpa);
     defer cache.deinit();
@@ -741,7 +741,7 @@ test "the bounded backtracker explores each state and position once, and leaves 
     try expect.equal(.pikevm, cache.last_slots);
     try expect.equal(Regex.Span{ .start = long.len - 1, .end = long.len }, groups[1].?);
     // `(a|ab)*` waits on two alternatives per a: past the stack, the PikeVM answers.
-    var deep = try Regex.compile(gpa, .init("(a|ab)*"), .{ .limits = .{ .backtrack = .literal("4KiB") } });
+    var deep = try Regex.compile(gpa, "(a|ab)*", .{ .limits = .{ .backtrack = .literal("4KiB") } });
     defer deep.deinit();
     var deep_cache = try deep.cache(gpa);
     defer deep_cache.deinit();
@@ -863,7 +863,7 @@ test "a prefilter skips what cannot start a match, the literal strategy answers 
     try expect.equal(Regex.Span{ .start = h.len - 8, .end = h.len }, (try re.find(&cache, .of(h))).?);
     try expect.equal(.lazy_dfa, cache.last);
     try testing.expect(cache.lazy.?.candidates >= 1 and cache.lazy.?.skipped >= h.len - 8 - 64);
-    var off = try Regex.compile(gpa, .init("needle\\d+"), .{ .prefilter = false });
+    var off = try Regex.compile(gpa, "needle\\d+", .{ .prefilter = false });
     defer off.deinit();
     var off_cache = try off.cache(gpa);
     defer off_cache.deinit();
@@ -962,9 +962,9 @@ fn anySuffixed(_: void, case: *shakedown.Case) !void {
     const bits = [_][]const u8{ "a", "b", "z", "zz", "x", "XYZ", " ", "1", "q", "cd" };
     for (0..shakedown.gen.intRange(s, usize, 0, 12)) |_| try h.appendSlice(a, bits[shakedown.gen.intRange(s, usize, 0, bits.len - 1)]);
     case.note("/{s}/ on {s}", .{ out.items, h.items });
-    var re = Regex.compile(case.gpa, .init(out.items), .{}) catch return;
+    var re = Regex.compile(case.gpa, out.items, .{}) catch return;
     defer re.deinit();
-    var alone = try Regex.compile(case.gpa, .init(out.items), .{ .limits = .{ .lazy_dfa = .fromRaw(0), .backtrack = .fromRaw(0), .onepass = .fromRaw(0) }, .prefilter = false });
+    var alone = try Regex.compile(case.gpa, out.items, .{ .limits = .{ .lazy_dfa = .fromRaw(0), .backtrack = .fromRaw(0), .onepass = .fromRaw(0) }, .prefilter = false });
     defer alone.deinit();
     var cache = try re.cache(case.gpa);
     defer cache.deinit();
@@ -1027,9 +1027,9 @@ fn anyInner(_: void, case: *shakedown.Case) !void {
     const bits = [_][]const u8{ "a", "b", "z", "zz", "x", "XY", " ", "1", "q", "cd", "@", "-" };
     for (0..shakedown.gen.intRange(s, usize, 0, 14)) |_| try h.appendSlice(a, bits[shakedown.gen.intRange(s, usize, 0, bits.len - 1)]);
     case.note("/{s}/ on {s}", .{ out.items, h.items });
-    var re = Regex.compile(case.gpa, .init(out.items), .{}) catch return;
+    var re = Regex.compile(case.gpa, out.items, .{}) catch return;
     defer re.deinit();
-    var alone = try Regex.compile(case.gpa, .init(out.items), .{ .limits = .{ .lazy_dfa = .fromRaw(0), .backtrack = .fromRaw(0), .onepass = .fromRaw(0) }, .prefilter = false });
+    var alone = try Regex.compile(case.gpa, out.items, .{ .limits = .{ .lazy_dfa = .fromRaw(0), .backtrack = .fromRaw(0), .onepass = .fromRaw(0) }, .prefilter = false });
     defer alone.deinit();
     var cache = try re.cache(case.gpa);
     defer cache.deinit();
@@ -1066,8 +1066,8 @@ fn anyBytes(_: void, case: *shakedown.Case) !void {
     const haystack = try a.alloc(u8, shakedown.gen.intRange(s, usize, 0, 32));
     for (haystack) |*b| b.* = shakedown.gen.intRange(s, u8, 0, 255);
     case.note("{any} {any} on {any}", .{ pattern, syntax, haystack });
-    var d: Regex.Diagnostic = .{};
-    var re = Regex.compile(case.gpa, .init(pattern), .{ .syntax = syntax, .diagnostic = &d }) catch |err| switch (err) {
+    var d: Regex.Diagnostics = .{};
+    var re = Regex.compile(case.gpa, pattern, .{ .syntax = syntax, .diagnostics = &d }) catch |err| switch (err) {
         error.Invalid, error.Unsupported, error.TooLarge => {
             // Every refusal says where and why, inside the pattern.
             try testing.expect(d.reason != .none and d.span.start <= d.span.end and d.span.end <= pattern.len);
@@ -1076,7 +1076,7 @@ fn anyBytes(_: void, case: *shakedown.Case) !void {
         error.OutOfMemory => return err,
     };
     defer re.deinit();
-    var alone = try Regex.compile(case.gpa, .init(pattern), .{ .syntax = syntax, .limits = .{ .lazy_dfa = .fromRaw(0), .backtrack = .fromRaw(0), .onepass = .fromRaw(0) }, .prefilter = false });
+    var alone = try Regex.compile(case.gpa, pattern, .{ .syntax = syntax, .limits = .{ .lazy_dfa = .fromRaw(0), .backtrack = .fromRaw(0), .onepass = .fromRaw(0) }, .prefilter = false });
     defer alone.deinit();
     var cache = try re.cache(case.gpa);
     defer cache.deinit();
@@ -1130,7 +1130,7 @@ test "Teddy runs on the widest kernel this CPU has, says which, and finds what a
     var re = try compiled(pattern, .{});
     defer re.deinit();
     try testing.expect(re.prefilter.? == .teddy and re.prefilter.?.teddy.kernel == k);
-    var plain = try Regex.compile(gpa, .init(pattern), .{ .prefilter = false });
+    var plain = try Regex.compile(gpa, pattern, .{ .prefilter = false });
     defer plain.deinit();
     var c = try re.cache(gpa);
     defer c.deinit();

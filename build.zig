@@ -139,8 +139,7 @@ fn benchImports(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.l
     const p = b.dependency("spectra", .{ .target = target, .optimize = optimize }).builder;
     const module = b.createModule(.{ .root_source_file = p.path("src/spectra.zig"), .target = target, .optimize = optimize });
     addSourceImports(b, p, module, target, optimize);
-    const aegis = p.dependency("aegis", .{ .target = target, .optimize = optimize }).module("aegis");
-    return b.allocator.dupe(std.Build.Module.Import, &.{ .{ .name = "spectra", .module = module }, .{ .name = "aegis", .module = aegis } }) catch @panic("OOM");
+    return b.allocator.dupe(std.Build.Module.Import, &.{.{ .name = "spectra", .module = module }}) catch @panic("OOM");
 }
 
 /// regex's own test suite: the files regex 1.13.1 loads, its testdata vendored in testdata/regex.

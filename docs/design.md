@@ -42,7 +42,7 @@ shakedown, strand and preflight are dev dependencies, outside a consumer's closu
 
 1. **Parse** (`syntax/`) the pattern into an AST whose every node carries its span, so every
    refusal names a span and a `Reason` (`syntax/diagnostic.zig`). The parsers are iterative, with
-   explicit stacks bounded by `Limits.nesting`. The pattern arrives as `aegis.input.Untrusted`.
+   explicit stacks bounded by `Limits.nesting`. The pattern is any bytes, and none of it is kept.
 2. **Translate** (`hir/translate.zig`) to the HIR. Classes become sorted ranges of code points (or
    of bytes, with `utf8 = false`), case-insensitivity becomes closure under the dialect's case
    rule, and Unicode properties become their ranges, all from xenoglyph. Class set operations
@@ -82,7 +82,7 @@ every mode. `\s` is WhiteSpace plus LineTerminator. Under `u` or `v` with `i`, `
 take U+017F and U+212A, whose simple case folds are `s` and `k`. Without `u` or `v`, case closure is
 ECMA-262's Canonicalize.
 
-`ecmascript.validate(gpa, pattern, flags, limits, diagnostic)` reads the whole ECMA-262 pattern
+`ecmascript.validate(gpa, pattern, flags, options)` reads the whole ECMA-262 pattern
 grammar and says whether a pattern is valid, whether or not spectra runs it. JSON Schema's
 `format: regex` needs that answer for patterns spectra refuses.
 
@@ -239,7 +239,7 @@ do not run patterns with lookaround.
 ## Sets and the stepping automaton
 
 **Sets.** `Set.compile` parses and translates each pattern alone, so a refusal names the pattern
-(`Diagnostic.pattern`) and its span. It then compiles them into one automaton with one match state
+(`Diagnostics.pattern`) and its span. It then compiles them into one automaton with one match state
 per pattern. `Limits` bound the whole set: `nfa` the automaton, `cache` a `Set.Cache`, and
 `pattern` each pattern. As in regex's `RegexSet`, a set has no groups. A caller compiles the
 pattern that matched alone to get its captures. Each query is one pass:
@@ -346,8 +346,8 @@ kernel module with that module's instructions.
 
 ## Safety
 
-- The pattern is `aegis.input.Untrusted`. Parsing, translation and compiling are bounded by
-  `Limits` before allocating.
+- The pattern is untrusted: any bytes. Parsing, translation and compiling are bounded by `Limits`
+  before allocating.
 - A caller's mistake is `aegis.assert.invariant`, checked in every build. Examples: a capture or
   group slice of the wrong length, a cache or a `Set.Patterns` of another set or automaton, or a
   match read against another set.

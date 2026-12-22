@@ -9,8 +9,8 @@ const Limits = @import("../Limits.zig");
 const testing = std.testing;
 const expect = @import("shakedown").expect;
 
-fn parse(arena: std.mem.Allocator, pattern: []const u8, syntax: Syntax, limits: Limits, diagnostic: ?*parse_mod.Diagnostic) parse_mod.Error!Ast {
-    return parse_mod.parse(arena, .init(pattern), syntax, limits, diagnostic);
+fn parse(arena: std.mem.Allocator, pattern: []const u8, syntax: Syntax, limits: Limits, diagnostics: ?*parse_mod.Diagnostics) parse_mod.Error!Ast {
+    return parse_mod.parse(arena, pattern, .{ .syntax = syntax, .limits = limits, .diagnostics = diagnostics });
 }
 
 /// The AST of `pattern` written back as a canonical text, so each case states its shape.
@@ -181,7 +181,7 @@ test "every refusal names its reason and points at its span" {
         .{ "\xff", .invalid_utf8, 0 },
     };
     for (cases) |case| {
-        var d: parse_mod.Diagnostic = .{};
+        var d: parse_mod.Diagnostics = .{};
         const result = parse(a, case[0], .{}, .{}, &d);
         expect.failure(error.Invalid, result) catch |err| {
             std.debug.print("pattern {s}: expected Invalid\n", .{case[0]});
@@ -202,7 +202,7 @@ test "the limits refuse a long pattern, deep nesting and a large count before an
     var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena_state.deinit();
     const a = arena_state.allocator();
-    var d: parse_mod.Diagnostic = .{};
+    var d: parse_mod.Diagnostics = .{};
     const limits: Limits = .{ .pattern = .fromRaw(8), .nesting = .literal(3), .repetition = .literal(10) };
     try expect.failure(error.TooLarge, parse(a, "aaaaaaaaa", .{}, limits, &d));
     try expect.equal(parse_mod.Reason.pattern_too_long, d.reason);
@@ -237,7 +237,7 @@ fn anyPattern(_: void, case: *shakedown.Case) !void {
     case.note("/{s}/ {any}", .{ pattern, syntax });
     var arena_state: std.heap.ArenaAllocator = .init(case.gpa);
     defer arena_state.deinit();
-    var d: parse_mod.Diagnostic = .{};
+    var d: parse_mod.Diagnostics = .{};
     if (parse(arena_state.allocator(), pattern, syntax, .{}, &d)) |ast| {
         // Every node's span lies in the pattern, its start before its end.
         for (ast.nodes) |node| {

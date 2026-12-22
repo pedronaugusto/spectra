@@ -6,7 +6,7 @@ const std = @import("std");
 const spectra = @import("spectra");
 
 pub fn main(init: std.process.Init) !void {
-    var re = try spectra.Regex.compile(init.gpa, .init("(\\w+)@(\\w+)\\.com"), .{});
+    var re = try spectra.Regex.compile(init.gpa, "(\\w+)@(\\w+)\\.com", .{});
     defer re.deinit();
     var cache = try re.cache(init.gpa);
     defer cache.deinit();

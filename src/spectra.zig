@@ -8,13 +8,15 @@ pub const Automaton = @import("Automaton.zig");
 pub const syntax = struct {
     pub const Ast = @import("syntax/Ast.zig");
     pub const parse = @import("syntax/parse.zig").parse;
-    pub const Diagnostic = @import("syntax/parse.zig").Diagnostic;
+    pub const ParseOptions = @import("syntax/parse.zig").ParseOptions;
+    pub const Diagnostics = @import("syntax/parse.zig").Diagnostics;
     pub const Reason = @import("syntax/parse.zig").Reason;
     pub const Error = @import("syntax/parse.zig").Error;
 };
 /// ECMA-262's patterns apart from what spectra runs.
 pub const ecmascript = struct {
     pub const validate = @import("syntax/ecma.zig").validate;
+    pub const ValidateOptions = @import("syntax/ecma.zig").ValidateOptions;
 };
 
 test {

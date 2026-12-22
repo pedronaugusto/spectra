@@ -4,7 +4,6 @@
 //! the oracle's limit refused by name before a byte is read; zod's patterns.
 const std = @import("std");
 const shakedown = @import("shakedown");
-const aegis = @import("aegis");
 const Regex = @import("Regex.zig");
 const Set = @import("Set.zig");
 const Syntax = @import("Syntax.zig");
@@ -41,7 +40,7 @@ test "lookahead and lookbehind, positive and negative, nested, through every sea
     };
     for (cases) |case| {
         errdefer std.debug.print("/{s}/ on {s}\n", .{ case.pattern, case.haystack });
-        var re = try Regex.compile(gpa, .init(case.pattern), .{ .syntax = ecma });
+        var re = try Regex.compile(gpa, case.pattern, .{ .syntax = ecma });
         defer re.deinit();
         var c = try re.cache(gpa);
         defer c.deinit();
@@ -51,7 +50,7 @@ test "lookahead and lookbehind, positive and negative, nested, through every sea
         try expect.equal(Regex.Cache.Path.lookaround_scan_lazy_dfa, c.last);
     }
     // Every match in turn: the rows built once for the haystack.
-    var re = try Regex.compile(gpa, .init("(?<=,)\\w+"), .{ .syntax = ecma });
+    var re = try Regex.compile(gpa, "(?<=,)\\w+", .{ .syntax = ecma });
     defer re.deinit();
     var c = try re.cache(gpa);
     defer c.deinit();
@@ -63,7 +62,7 @@ test "lookahead and lookbehind, positive and negative, nested, through every sea
 
 test "zod's email pattern: every lookahead streams, so is-match stores nothing" {
     const zod = "^(?!\\.)(?!.*\\.\\.)([A-Za-z0-9_'+\\-\\.]*)[A-Za-z0-9_+-]@([A-Za-z0-9][A-Za-z0-9\\-]*\\.)+[A-Za-z]{2,}$";
-    var re = try Regex.compile(gpa, .init(zod), .{ .syntax = .{ .dialect = .ecmascript } });
+    var re = try Regex.compile(gpa, zod, .{ .syntax = .{ .dialect = .ecmascript } });
     defer re.deinit();
     var c = try re.cache(gpa);
     defer c.deinit();
@@ -85,7 +84,7 @@ test "a haystack whose rows pass Limits.oracle is refused by name, before a byte
     var groups: [1]?Regex.Span = undefined;
 
     // A lookahead is read the other way from find's scan: stored, and refused past the limit.
-    var ahead = try Regex.compile(gpa, .init("a(?=b)"), .{ .syntax = ecma, .limits = tiny });
+    var ahead = try Regex.compile(gpa, "a(?=b)", .{ .syntax = ecma, .limits = tiny });
     defer ahead.deinit();
     var ac = try ahead.cache(gpa);
     defer ac.deinit();
@@ -98,7 +97,7 @@ test "a haystack whose rows pass Limits.oracle is refused by name, before a byte
     try testing.expect(!try ahead.isMatch(&ac, &long));
 
     // A lookbehind streams beside find's PikeVM: no limit there; every match in turn stores it.
-    var behind = try Regex.compile(gpa, .init("(?<=a)b"), .{ .syntax = ecma, .limits = tiny });
+    var behind = try Regex.compile(gpa, "(?<=a)b", .{ .syntax = ecma, .limits = tiny });
     defer behind.deinit();
     var bc = try behind.cache(gpa);
     defer bc.deinit();
@@ -116,7 +115,7 @@ test "a haystack whose rows pass Limits.oracle is refused by name, before a byte
 
 fn expectGroups(pattern: []const u8, haystack: []const u8, want: []const ?Regex.Span) !void {
     errdefer std.debug.print("/{s}/ on {s}\n", .{ pattern, haystack });
-    var re = try Regex.compile(gpa, .init(pattern), .{ .syntax = ecma });
+    var re = try Regex.compile(gpa, pattern, .{ .syntax = ecma });
     defer re.deinit();
     var c = try re.cache(gpa);
     defer c.deinit();
@@ -136,8 +135,8 @@ test "a positive lookaround's groups are its first success's, read its way; a ne
     try expectGroups("(?=(a)(?<=(a)))a", "a", &.{ span(0, 1), span(0, 1), span(0, 1) });
     // Inside a quantifier, the last taking defines them; an iteration clears them first.
     try expectGroups("(?:(?=(\\w))\\w)+", "abc", &.{ span(0, 3), span(2, 3) });
-    var d: Regex.Diagnostic = .{};
-    var re = try Regex.compile(gpa, .init("(?!(a))(\\w)"), .{ .syntax = ecma });
+    var d: Regex.Diagnostics = .{};
+    var re = try Regex.compile(gpa, "(?!(a))(\\w)", .{ .syntax = ecma });
     defer re.deinit();
     var c = try re.cache(gpa);
     defer c.deinit();
@@ -148,22 +147,22 @@ test "a positive lookaround's groups are its first success's, read its way; a ne
     try expect.equal(span(1, 2), groups[2]);
 
     // A set searches without rows: refused by name, the pattern named.
-    const sources = [_]aegis.input.Untrusted([]const u8){ .init("a"), .init("(?=b)b") };
-    try expect.failure(error.Unsupported, Set.compile(gpa, &sources, .{ .syntax = ecma, .diagnostic = &d }));
+    const sources = [_][]const u8{ "a", "(?=b)b" };
+    try expect.failure(error.Unsupported, Set.compile(gpa, &sources, .{ .syntax = ecma, .diagnostics = &d }));
     try expect.equal(.unsupported_lookaround_in_set, d.reason);
     try expect.equal(1, d.pattern.?);
 }
 
 test "the lazy DFA reads up to four stored rows as columns, and past that the PikeVM answers, counted" {
     // Five lookaheads, each stored for find: past four columns.
-    var five = try Regex.compile(gpa, .init("(?=a)(?=\\w)(?=[a-z])(?!b)(?!c)a"), .{ .syntax = ecma });
+    var five = try Regex.compile(gpa, "(?=a)(?=\\w)(?=[a-z])(?!b)(?!c)a", .{ .syntax = ecma });
     defer five.deinit();
     var fc = try five.cache(gpa);
     defer fc.deinit();
     try expect.equal(span(1, 2), try five.find(&fc, .of("ba")));
     try expect.equal(Regex.Cache.Path.pikevm_columns, fc.last);
     // Four: the lazy DFA.
-    var four = try Regex.compile(gpa, .init("(?=a)(?=\\w)(?=[a-z])(?!b)a"), .{ .syntax = ecma });
+    var four = try Regex.compile(gpa, "(?=a)(?=\\w)(?=[a-z])(?!b)a", .{ .syntax = ecma });
     defer four.deinit();
     var gc = try four.cache(gpa);
     defer gc.deinit();
@@ -172,7 +171,7 @@ test "the lazy DFA reads up to four stored rows as columns, and past that the Pi
 }
 
 test "a search starting past the haystack's start runs the streamed lanes alone up to it, on the lazy DFA" {
-    var re = try Regex.compile(gpa, .init("(?<=a.*)b"), .{ .syntax = ecma });
+    var re = try Regex.compile(gpa, "(?<=a.*)b", .{ .syntax = ecma });
     defer re.deinit();
     var c = try re.cache(gpa);
     defer c.deinit();
@@ -193,11 +192,11 @@ test "where the lazy DFA's store keeps clearing, it gives up and the PikeVM find
     for (&hay) |*b| b.* = "ab"[random.uintLessThan(usize, 2)];
     hay[0] = 'x';
     hay[hay.len - 1] = 'y';
-    var small = try Regex.compile(gpa, .init(pattern), .{ .syntax = ecma, .limits = .{ .lazy_dfa = .literal("8KiB") } });
+    var small = try Regex.compile(gpa, pattern, .{ .syntax = ecma, .limits = .{ .lazy_dfa = .literal("8KiB") } });
     defer small.deinit();
     var sc = try small.cache(gpa);
     defer sc.deinit();
-    var alone = try Regex.compile(gpa, .init(pattern), .{ .syntax = ecma, .limits = .{ .lazy_dfa = .fromRaw(0) } });
+    var alone = try Regex.compile(gpa, pattern, .{ .syntax = ecma, .limits = .{ .lazy_dfa = .fromRaw(0) } });
     defer alone.deinit();
     var ac = try alone.cache(gpa);
     defer ac.deinit();
@@ -240,11 +239,11 @@ fn anySearch(_: void, case: *shakedown.Case) !void {
     if (shakedown.gen.intRange(s, usize, 0, 3) == 0) try text.appendSlice(a, "(?=.?)(?!c)(?=.*)(?!cc)(?=[^c]*)");
     try grammar.writeLookaround(s, &text, a, 4);
     const ast = try a.create(Ast);
-    ast.* = parse_mod.parse(a, .init(text.items), ecma, .{}, null) catch return;
+    ast.* = parse_mod.parse(a, text.items, .{ .syntax = ecma }) catch return;
     const hir = translate_mod.translate(a, ast, ecma, .{}, null) catch return;
     if (hir.lookarounds == 0) return;
-    var d: Regex.Diagnostic = .{};
-    var re = Regex.compile(case.gpa, .init(text.items), .{ .syntax = ecma, .diagnostic = &d }) catch |err| switch (err) {
+    var d: Regex.Diagnostics = .{};
+    var re = Regex.compile(case.gpa, text.items, .{ .syntax = ecma, .diagnostics = &d }) catch |err| switch (err) {
         error.TooLarge => return,
         else => return err,
     };
@@ -258,7 +257,7 @@ fn anySearch(_: void, case: *shakedown.Case) !void {
         const store = lazy.smallest(&target.nfa, if (forward) .forward else .reverse, if (target == &l.stream_combined) .leftmost_first else if (forward) .all else .leftmost_first, target.info());
         if (store) |bytes| {
             re.deinit();
-            re = Regex.compile(case.gpa, .init(text.items), .{ .syntax = ecma, .limits = .{ .lazy_dfa = .fromRaw(bytes) } }) catch |err| switch (err) {
+            re = Regex.compile(case.gpa, text.items, .{ .syntax = ecma, .limits = .{ .lazy_dfa = .fromRaw(bytes) } }) catch |err| switch (err) {
                 error.TooLarge => return,
                 else => return err,
             };
@@ -283,7 +282,7 @@ fn anySearch(_: void, case: *shakedown.Case) !void {
     reached.patterns += 1;
     if (re.longestHaystack(.is_match) != null) reached.scans_storing += 1;
     if (hay.items.len > 1) {
-        var alone = try Regex.compile(case.gpa, .init(text.items), .{ .syntax = ecma, .limits = .{ .lazy_dfa = .fromRaw(0) } });
+        var alone = try Regex.compile(case.gpa, text.items, .{ .syntax = ecma, .limits = .{ .lazy_dfa = .fromRaw(0) } });
         defer alone.deinit();
         var ac = try alone.cache(case.gpa);
         defer ac.deinit();
@@ -342,7 +341,7 @@ test "a span search past where a lookbehind's lane died reads the byte before it
         .{ .pattern = "(?<!^a)\\b", .haystack = "aab", .start = 2, .end = 3, .want = span(3, 3) },
     };
     for (shrunk) |case| {
-        var re = try Regex.compile(gpa, .init(case.pattern), .{ .syntax = ecma });
+        var re = try Regex.compile(gpa, case.pattern, .{ .syntax = ecma });
         defer re.deinit();
         var c = try re.cache(gpa);
         defer c.deinit();
@@ -360,11 +359,11 @@ test "a span search past where a lookbehind's lane died reads the byte before it
     const haystacks = [_][]const u8{ "aa", "aa ", "a a", " a", "ab\n", "a", "\na" };
     var lazy_runs: usize = 0;
     for (patterns) |pattern| {
-        var re = try Regex.compile(gpa, .init(pattern), .{ .syntax = ecma });
+        var re = try Regex.compile(gpa, pattern, .{ .syntax = ecma });
         defer re.deinit();
         var c = try re.cache(gpa);
         defer c.deinit();
-        var alone = try Regex.compile(gpa, .init(pattern), .{ .syntax = ecma, .limits = .{ .lazy_dfa = .fromRaw(0) } });
+        var alone = try Regex.compile(gpa, pattern, .{ .syntax = ecma, .limits = .{ .lazy_dfa = .fromRaw(0) } });
         defer alone.deinit();
         var ac = try alone.cache(gpa);
         defer ac.deinit();

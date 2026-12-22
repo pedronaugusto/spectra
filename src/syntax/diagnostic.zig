@@ -4,7 +4,7 @@ const Ast = @import("Ast.zig");
 pub const Error = error{ OutOfMemory, Invalid, TooLarge };
 
 /// Why a pattern was refused, and where.
-pub const Diagnostic = struct {
+pub const Diagnostics = struct {
     span: Ast.Span = .{ .start = 0, .end = 0 },
     reason: Reason = .none,
     /// In a set, the index of the pattern refused; null for one pattern, or a set refused as a

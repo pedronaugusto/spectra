@@ -18,7 +18,7 @@ const Allocator = std.mem.Allocator;
 const Ast = @import("Ast.zig");
 const Limits = @import("../Limits.zig");
 const diagnostic_zig = @import("diagnostic.zig");
-const Diagnostic = diagnostic_zig.Diagnostic;
+const Diagnostics = diagnostic_zig.Diagnostics;
 const Reason = diagnostic_zig.Reason;
 const Error = diagnostic_zig.Error;
 const properties = xenoglyph.properties;
@@ -28,65 +28,56 @@ pub const Mode = enum { annex_b, unicode, unicode_sets };
 
 /// Reads `pattern`, whose length the caller has checked, for compiling: a repetition's count
 /// past `limits.repetition` is too large. Nodes are in `arena`, which the `Ast` borrows.
-pub fn read(arena: Allocator, pattern: []const u8, mode: Mode, limits: Limits, diagnostic: ?*Diagnostic) Error!Ast {
-    var p: Parser = .init(arena, pattern, mode, limits, diagnostic, false);
+pub fn read(arena: Allocator, pattern: []const u8, mode: Mode, limits: Limits, diagnostics: ?*Diagnostics) Error!Ast {
+    var p: Parser = .init(arena, pattern, mode, limits, diagnostics, false);
     return p.run();
 }
 
+pub const ValidateOptions = struct {
+    limits: Limits = .{},
+    /// Where a pattern that is not valid, or is past a limit, was refused, and why.
+    diagnostics: ?*Diagnostics = null,
+};
+
 /// Whether `pattern`, with `flags` (any of `dgimsuvy`, each once, not both `u` and `v`), is a
 /// valid ECMA-262 pattern, whether or not spectra can run it. A count is any count, as ECMA-262
-/// has it; `limits.pattern` and `limits.nesting` still bound what is read, and past them the
-/// answer is `error.TooLarge`, not a verdict. A refusal's reason and span go to `diagnostic`;
-/// for `regexp_flag_invalid` the span is in `flags`.
-pub fn validate(gpa: Allocator, pattern: aegis.input.Untrusted([]const u8), flags: []const u8, limits: Limits, diagnostic: ?*Diagnostic) error{ OutOfMemory, TooLarge }!bool {
-    const mode = readFlags(flags, diagnostic) orelse return false;
+/// has it; `Limits.pattern` and `Limits.nesting` still bound what is read, and past them the
+/// answer is `error.TooLarge`, not a verdict. A refusal's reason and span go to
+/// `options.diagnostics`; for `regexp_flag_invalid` the span is in `flags`.
+pub fn validate(gpa: Allocator, pattern: []const u8, flags: []const u8, options: ValidateOptions) error{ OutOfMemory, TooLarge }!bool {
+    const mode = readFlags(flags, options.diagnostics) orelse return false;
+    if (aegis.units.Bytes(usize).fromRaw(pattern.len).compare(options.limits.pattern.convert(usize)) == .gt) {
+        if (options.diagnostics) |d| d.* = .{ .span = .{ .start = 0, .end = 0 }, .reason = .pattern_too_long };
+        return error.TooLarge;
+    }
     var arena_state: std.heap.ArenaAllocator = .init(gpa);
     defer arena_state.deinit();
-    const context: Validation = .{ .arena = arena_state.allocator(), .mode = mode, .limits = limits, .diagnostic = diagnostic };
-    _ = pattern.parse(context, validateTrusted) catch |err| switch (err) {
+    var p: Parser = .init(arena_state.allocator(), pattern, mode, options.limits, options.diagnostics, true);
+    _ = p.run() catch |err| switch (err) {
         error.Invalid => return false,
         error.OutOfMemory, error.TooLarge => |e| return e,
     };
     return true;
 }
 
-const Validation = struct {
-    arena: Allocator,
-    mode: Mode,
-    limits: Limits,
-    diagnostic: ?*Diagnostic,
-};
-
-/// A pattern `validate` has read: its `Ast`, kept no longer than the call.
-const Valid = struct { ast: Ast };
-
-fn validateTrusted(c: Validation, pattern: []const u8) Error!Valid {
-    if (aegis.units.Bytes(usize).fromRaw(pattern.len).compare(c.limits.pattern.convert(usize)) == .gt) {
-        if (c.diagnostic) |d| d.* = .{ .span = .{ .start = 0, .end = 0 }, .reason = .pattern_too_long };
-        return error.TooLarge;
-    }
-    var p: Parser = .init(c.arena, pattern, c.mode, c.limits, c.diagnostic, true);
-    return .{ .ast = try p.run() };
-}
-
-/// The mode `flags` ask for, or null (and the diagnostic) where they are not RegExp flags.
-fn readFlags(flags: []const u8, diagnostic: ?*Diagnostic) ?Mode {
+/// The mode `flags` ask for, or null (and the diagnostics) where they are not RegExp flags.
+fn readFlags(flags: []const u8, diagnostics: ?*Diagnostics) ?Mode {
     const known = "dgimsuvy";
     var seen: [known.len]bool = @splat(false);
     for (flags, 0..) |c, i| {
         const at: u32 = @intCast(@min(i, std.math.maxInt(u32) - 1));
-        const index = std.mem.findScalar(u8, known, c) orelse return flagFailure(diagnostic, at);
-        if (seen[index]) return flagFailure(diagnostic, at);
+        const index = std.mem.findScalar(u8, known, c) orelse return flagFailure(diagnostics, at);
+        if (seen[index]) return flagFailure(diagnostics, at);
         seen[index] = true;
     }
     const u = seen[std.mem.findScalar(u8, known, 'u').?];
     const v = seen[std.mem.findScalar(u8, known, 'v').?];
-    if (u and v) return flagFailure(diagnostic, @intCast(@min(std.mem.findLastAny(u8, flags, "uv").?, std.math.maxInt(u32) - 1)));
+    if (u and v) return flagFailure(diagnostics, @intCast(@min(std.mem.findLastAny(u8, flags, "uv").?, std.math.maxInt(u32) - 1)));
     return if (v) .unicode_sets else if (u) .unicode else .annex_b;
 }
 
-fn flagFailure(diagnostic: ?*Diagnostic, at: u32) ?Mode {
-    if (diagnostic) |d| d.* = .{ .span = .{ .start = at, .end = at + 1 }, .reason = .regexp_flag_invalid };
+fn flagFailure(diagnostics: ?*Diagnostics, at: u32) ?Mode {
+    if (diagnostics) |d| d.* = .{ .span = .{ .start = at, .end = at + 1 }, .reason = .regexp_flag_invalid };
     return null;
 }
 
@@ -129,7 +120,7 @@ const Parser = struct {
     pattern: []const u8,
     mode: Mode,
     limits: Limits,
-    diagnostic: ?*Diagnostic,
+    diagnostics: ?*Diagnostics,
     /// Reading for `validate`: counts are any size.
     validating: bool,
     at: u32 = 0,
@@ -151,14 +142,14 @@ const Parser = struct {
     /// read next.
     trail: ?u21 = null,
 
-    fn init(arena: Allocator, pattern: []const u8, mode: Mode, limits: Limits, diagnostic: ?*Diagnostic, validating: bool) Parser {
+    fn init(arena: Allocator, pattern: []const u8, mode: Mode, limits: Limits, diagnostics: ?*Diagnostics, validating: bool) Parser {
         const counted = prescan(pattern, mode);
         return .{
             .arena = arena,
             .pattern = pattern,
             .mode = mode,
             .limits = limits,
-            .diagnostic = diagnostic,
+            .diagnostics = diagnostics,
             .validating = validating,
             .total_captures = counted.captures,
             .named = counted.named or mode != .annex_b,
@@ -170,12 +161,12 @@ const Parser = struct {
     }
 
     fn fail(p: *Parser, start: u32, stop: u32, reason: Reason) error{Invalid} {
-        if (p.diagnostic) |d| d.* = .{ .span = .{ .start = start, .end = @min(stop, @as(u32, @intCast(p.pattern.len))) }, .reason = reason };
+        if (p.diagnostics) |d| d.* = .{ .span = .{ .start = start, .end = @min(stop, @as(u32, @intCast(p.pattern.len))) }, .reason = reason };
         return error.Invalid;
     }
 
     fn tooLarge(p: *Parser, start: u32, reason: Reason) error{TooLarge} {
-        if (p.diagnostic) |d| d.* = .{ .span = .{ .start = start, .end = p.at }, .reason = reason };
+        if (p.diagnostics) |d| d.* = .{ .span = .{ .start = start, .end = p.at }, .reason = reason };
         return error.TooLarge;
     }
 

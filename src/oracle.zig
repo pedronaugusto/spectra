@@ -38,7 +38,7 @@ const compile_mod = @import("nfa/compile.zig");
 const look_zig = @import("nfa/look.zig");
 const SparseSet = @import("SparseSet.zig");
 const Limits = @import("Limits.zig");
-const Diagnostic = @import("syntax/diagnostic.zig").Diagnostic;
+const Diagnostics = @import("syntax/diagnostic.zig").Diagnostics;
 const Ast = @import("syntax/Ast.zig");
 
 pub const Error = error{
@@ -131,7 +131,7 @@ fn assign(rows: []Row, layout: Layout) u32 {
 
 /// Each lookaround's automaton, from the pattern's HIR, and which rows are stored. Each automaton
 /// is charged to `Limits.nfa` on its own, as a pattern is.
-pub fn plan(gpa: Allocator, hir: *const Hir, options: PlanOptions, diagnostic: ?*Diagnostic) compile_mod.Error!Plan {
+pub fn plan(gpa: Allocator, hir: *const Hir, options: PlanOptions, diagnostics: ?*Diagnostics) compile_mod.Error!Plan {
     const rows = try gpa.alloc(Row, hir.lookarounds);
     // Each lookaround's parent: the nearest lookaround around it, found by walking down from
     // each body (children come before parents in the nodes, so a pass from the end finds every
@@ -184,7 +184,7 @@ pub fn plan(gpa: Allocator, hir: *const Hir, options: PlanOptions, diagnostic: ?
                 .lookaround = true,
                 .reverse = scan == .backward,
                 .reverse_unanchored = scan == .backward,
-            }, diagnostic);
+            }, diagnostics);
             rows[la.index] = .{ .scan = scan, .nfa = nfa, .parent = parents[la.index], .slot = null };
             seen.set(la.index);
             made += 1;
