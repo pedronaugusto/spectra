@@ -96,11 +96,6 @@ const Parser = struct {
         return if (p.atEnd()) null else p.pattern[p.at];
     }
 
-    fn peekAt(p: *const Parser, offset: u32) ?u8 {
-        const i = @as(usize, p.at) + offset;
-        return if (i >= p.pattern.len) null else p.pattern[i];
-    }
-
     fn startsWith(p: *const Parser, text: []const u8) bool {
         return std.mem.startsWith(u8, p.pattern[p.at..], text);
     }
@@ -490,20 +485,18 @@ const Parser = struct {
         /// The union before an operator, and the operator, while its right side is read.
         lhs: ?Ast.ItemSlice = null,
         op: @FieldType(Ast.Operation, "op") = .intersection,
-        first: bool = true,
     };
 
     /// `[...]`, its nested classes read with an explicit stack.
     fn class(p: *Parser, ignore_whitespace: bool) Error!Ast.Bracketed {
         var levels: std.ArrayList(Level) = .empty;
-        try p.openLevel(&levels);
+        try p.openLevel(&levels, ignore_whitespace);
         while (true) {
             const level = &levels.items[levels.items.len - 1];
-            if (!level.first) p.skipIgnored(ignore_whitespace);
+            p.skipIgnored(ignore_whitespace);
             const at = p.at;
             const c = p.peek() orelse return p.fail(levels.items[0].start, p.at, .unclosed_class);
-            // A `]` first stands for itself.
-            if (c == ']' and !level.first) {
+            if (c == ']') {
                 p.at += 1;
                 const done = try p.closeLevel(level);
                 _ = levels.pop();
@@ -512,7 +505,6 @@ const Parser = struct {
                 try parent.items.append(p.arena, .{ .nested = done });
                 continue;
             }
-            level.first = false;
             if (p.startsWith("&&") or p.startsWith("--") or p.startsWith("~~")) {
                 const op: @FieldType(Ast.Operation, "op") = switch (c) {
                     '&' => .intersection,
@@ -531,13 +523,14 @@ const Parser = struct {
                     continue;
                 }
                 if (levels.items.len >= p.limits.nesting.widen(usize)) return p.tooLarge(at, .nesting_too_deep);
-                try p.openLevel(&levels);
+                try p.openLevel(&levels, ignore_whitespace);
                 continue;
             }
             const first = try p.classAtom();
-            // `a-z`, unless the `-` ends the class or begins an operator.
-            if (rangeEnd(first) != null and p.peek() == '-' and p.peekAt(1) != ']' and p.peekAt(1) != '-' and p.peekAt(1) != null) {
+            p.skipIgnored(ignore_whitespace);
+            if (rangeEnd(first) != null and p.peek() == '-' and p.joinsRange(ignore_whitespace)) {
                 p.at += 1;
+                p.skipIgnored(ignore_whitespace);
                 const end_at = p.at;
                 const last = try p.classAtom();
                 const high = rangeEnd(last) orelse return p.fail(end_at, p.at, .class_range_bad_end);
@@ -561,15 +554,37 @@ const Parser = struct {
         };
     }
 
-    fn openLevel(p: *Parser, levels: *std.ArrayList(Level)) Error!void {
-        const start = p.at;
+    /// Whether the `-` at the cursor is `a-z`'s: not one that ends the class or begins an operator.
+    fn joinsRange(p: *Parser, ignore_whitespace: bool) bool {
+        const at = p.at;
+        defer p.at = at;
         p.at += 1;
-        var negated = false;
+        p.skipIgnored(ignore_whitespace);
+        const c = p.peek() orelse return false;
+        return c != ']' and c != '-';
+    }
+
+    /// A class from its `[`: whether it is negated, and what stands for itself only there, every
+    /// `-` in a row, or where there is none a `]`.
+    fn openLevel(p: *Parser, levels: *std.ArrayList(Level), ignore_whitespace: bool) Error!void {
+        var level: Level = .{ .start = p.at, .negated = false };
+        p.at += 1;
+        p.skipIgnored(ignore_whitespace);
         if (p.peek() == '^') {
             p.at += 1;
-            negated = true;
+            p.skipIgnored(ignore_whitespace);
+            level.negated = true;
         }
-        try levels.append(p.arena, .{ .start = start, .negated = negated });
+        while (p.peek() == '-') {
+            p.at += 1;
+            p.skipIgnored(ignore_whitespace);
+            try level.items.append(p.arena, .{ .literal = '-' });
+        }
+        if (level.items.items.len == 0 and p.peek() == ']') {
+            p.at += 1;
+            try level.items.append(p.arena, .{ .literal = ']' });
+        }
+        try levels.append(p.arena, level);
     }
 
     /// The items read so far, appended to the class items, as their slice.

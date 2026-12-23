@@ -119,6 +119,13 @@ test "the grammar's forms parse to their shapes" {
         .{ "[^]a]", "[^]a]" },
         .{ "[]a]", "[]a]" },
         .{ "[a-]", "[a-]" },
+        // Every `-` before the first item is itself, never an operator.
+        .{ "[--a]", "[--a]" },
+        .{ "[^--a]", "[^--a]" },
+        .{ "[--]", "[--]" },
+        .{ "[-a-z]", "[-a-z]" },
+        .{ "[a[--b]]", "[a[--b]]" },
+        .{ "[-&&[a-z]]", "[(- intersection [a-z])]" },
         .{ "[[:alpha:][:^digit:]]", "[[:alpha:][:^digit:]]" },
         .{ "[a[b-c]]", "[a[b-c]]" },
         .{ "[a-z&&[^aeiou]]", "[(a-z intersection [^aeiou])]" },
@@ -145,6 +152,19 @@ test "x ignores whitespace and comments, in groups that set it and in classes" {
     try testing.expectEqualStrings("['a''b']", try shape(a, " a  b # a comment\n", .{ .ignore_whitespace = true }));
     try testing.expectEqualStrings("[(?20-0)'a''b'' ']", try shape(a, "(?x) a b \\ ", .{}));
     try testing.expectEqualStrings("['a'(?20-0:['b''c'])' ''d']", try shape(a, "a(?x: b c ) d", .{}));
+    // In a class, wherever it stands: before `^`, before the first item, and around a range's `-`.
+    for ([_][2][]const u8{
+        .{ "[ a ]", "[a]" },
+        .{ "[ ^ a]", "[^a]" },
+        .{ "[a - z]", "[a-z]" },
+        .{ "[a- z]", "[a-z]" },
+        .{ "[a # from a\n - # to z\n z]", "[a-z]" },
+        .{ "[ ] a]", "[]a]" },
+        .{ "[ - - a - ]", "[--a-]" },
+        .{ "[a-z -- b]", "[(a-z difference b)]" },
+        .{ "[a [ ^ b ] ]", "[a[^b]]" },
+        .{ "[a\\ ]", "[a ]" },
+    }) |case| try testing.expectEqualStrings(case[1], try shape(a, case[0], .{ .ignore_whitespace = true }));
     try testing.expectEqualStrings("'a'{2,3}", try shape(a, "a{ 2 , 3 }", .{ .ignore_whitespace = true }));
 }
 

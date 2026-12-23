@@ -42,6 +42,10 @@ follow [Semantic Versioning](https://semver.org/).
   prefilter they would give.
 - `Limits.nfa` bounds every automaton a pattern with lookaround keeps, its lookarounds' and the lazy DFAs' copies among
   them, together. A pattern whose automata pass it is refused (`nfa_too_large`).
+- Rust's classes open as regex-syntax's do: every `-` before the first item stands for itself (`[--a]` is `-` and `a`),
+  and a `]` first ends no range (`[]-a]` is `]`, `-` and `a`).
+- Under Rust's `x`, whitespace and comments are ignored everywhere in a class: before its `^`, before its first item, and
+  around a range's `-`.
 
 ## [0.1.1] - 2026-12-20
 

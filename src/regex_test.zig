@@ -127,6 +127,25 @@ test "a class of surrogates alone compiles, and matches nothing" {
     }
 }
 
+test "a class's first hyphens stand for themselves, and x's whitespace nowhere in it" {
+    for ([_]struct { pattern: []const u8, haystack: []const u8, want: ?Regex.Span }{
+        .{ .pattern = "[--a]+", .haystack = "b-a-", .want = .{ .start = 1, .end = 4 } },
+        .{ .pattern = "[^--a]", .haystack = "-ab", .want = .{ .start = 2, .end = 3 } },
+        // `]`, `-` and `a`, no range from `]`: `^` lies between them.
+        .{ .pattern = "[]-a]+", .haystack = "^]-a", .want = .{ .start = 1, .end = 4 } },
+        .{ .pattern = "(?x)[ a ]", .haystack = " a", .want = .{ .start = 1, .end = 2 } },
+        .{ .pattern = "(?x)[a - z]", .haystack = " -m", .want = .{ .start = 2, .end = 3 } },
+        .{ .pattern = "(?x)[ ^a]", .haystack = "ab", .want = .{ .start = 1, .end = 2 } },
+    }) |case| {
+        errdefer std.debug.print("/{s}/\n", .{case.pattern});
+        var re = try compiled(case.pattern, .{});
+        defer re.deinit();
+        var cache = try re.cache(gpa);
+        defer cache.deinit();
+        try expect.equal(case.want, try re.find(&cache, case.haystack, .{}));
+    }
+}
+
 fn expectGroups(pattern: []const u8, syntax: Syntax, haystack: []const u8, want: []const ?Regex.Span) !void {
     var re = try compiled(pattern, syntax);
     defer re.deinit();
