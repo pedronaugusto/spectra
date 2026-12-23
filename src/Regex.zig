@@ -211,7 +211,8 @@ pub fn compile(gpa: Allocator, pattern: []const u8, options: Options) CompileErr
         suffix = null;
     };
     // Reverse inner where nothing better leads: no prefilter, no suffix, anchored at neither end.
-    var inner: ?Inner = if (options.prefilter and strategy == .core and prefilter == null) try innerOf(gpa, a, &extraction, &hir, options, whole) else null;
+    const anchored = nfa.start_anchored == nfa.start_unanchored;
+    var inner: ?Inner = if (options.prefilter and strategy == .core and prefilter == null and !anchored) try innerOf(gpa, a, &extraction, &hir, options, whole) else null;
     errdefer if (inner) |*i| i.deinit(gpa);
     if (inner != null) strategy = .reverse_inner;
     // What each search's cache would hold, refused before any is made.

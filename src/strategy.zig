@@ -38,7 +38,7 @@ pub const Strategy = enum {
     /// match: the literals' prefilter finds an occurrence, P's reverse lazy DFA reads back from
     /// it to where P's earliest match ending there starts, and the lazy DFA searches forward
     /// from there; the first it confirms is the answer. Chosen by `Regex` where nothing above
-    /// is; no byte is read back or forward twice (`error.Quadratic`), and there, and on a quit
+    /// is and the pattern is not anchored at its start; no byte is read back or forward twice (`error.Quadratic`), and there, and on a quit
     /// or a give-up, `core`.
     reverse_inner,
 };

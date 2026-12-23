@@ -1269,6 +1269,10 @@ test "the reverse inner strategy leads only where the inner literals' order is t
         // literal end, `\w+@\w+\.com`, the reverse suffix strategy leads instead.)
         .{ .pattern = "\\w+@\\w+", .haystack = "mail me: ann@example or", .want = .{ .start = 9, .end = 20 }, .strategy = .reverse_inner },
         .{ .pattern = "\\w+@\\w+", .haystack = "a@ @b", .want = null, .strategy = .reverse_inner },
+        // Anchored at the start, the forward search ends where the match cannot go on: nothing
+        // is scanned for past it.
+        .{ .pattern = "^[a-z]+@x", .haystack = "ann@x", .want = .{ .start = 0, .end = 5 }, .strategy = .core },
+        .{ .pattern = "^[a-z]+@x", .haystack = "1 ann@x", .want = null, .strategy = .core },
         // P is one alternation that reads z: nothing proves it, so not taken.
         .{ .pattern = "(?:[0-9a-q][^x]*z|b)z+", .haystack = "abzz", .want = .{ .start = 0, .end = 4 }, .strategy = .core },
     }) |case| {
