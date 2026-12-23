@@ -21,6 +21,7 @@ const Set = @This();
 const std = @import("std");
 const aegis = @import("aegis");
 const Allocator = std.mem.Allocator;
+const identity = @import("identity.zig");
 const Regex = @import("Regex.zig");
 const Ast = @import("syntax/Ast.zig");
 const parse_mod = @import("syntax/parse.zig");
@@ -56,20 +57,8 @@ nfa: Nfa,
 all: ?lazy.Dfa,
 /// The leftmost-first lazy DFA; null alike.
 leftmost: ?lazy.Dfa,
-/// This set's identity: no two sets compiled in a process share it.
+/// This set's identity (identity.zig): nothing else compiled in the process shares it.
 id: u64,
-
-/// A set's identity, as the atomic cell holds it.
-const Serial = enum(u64) { _ };
-
-/// Each compile takes the next.
-var next_id: aegis.Atomic(Serial) = .init(@fromBackingInt(0));
-
-fn takeId() u64 {
-    var seen = next_id.load(.monotonic);
-    while (next_id.cmpxchgWeak(seen, @fromBackingInt(@backingInt(seen) +% 1), .monotonic, .monotonic)) |now| seen = now;
-    return @backingInt(seen);
-}
 
 /// The set of the patterns in `sources`, in their order, read during the call and not kept. A
 /// pattern refused stops the compile, with `options.diagnostics` naming it (`pattern`), where in
@@ -106,7 +95,7 @@ pub fn compile(gpa: Allocator, sources: []const []const u8, options: Options) Co
         if (options.diagnostics) |d| d.* = .{ .reason = .cache_too_large };
         return error.TooLarge;
     }
-    return .{ .gpa = gpa, .nfa = nfa, .all = all, .leftmost = leftmost, .id = takeId() };
+    return .{ .gpa = gpa, .nfa = nfa, .all = all, .leftmost = leftmost, .id = identity.take() };
 }
 
 /// What a `Cache` of the set allocates, or null past `usize`: what `Limits.cache` bounds.
@@ -127,7 +116,7 @@ pub const Engines = struct { pikevm: bool = true, all: bool, leftmost: bool };
 /// the set has no lazy DFA of the all kind, or one with quit bytes. `set` stays where it is while
 /// the automaton is used.
 pub fn automaton(set: *const Set) ?Automaton {
-    return Automaton.of(&set.nfa, if (set.all) |*d| d else return null);
+    return Automaton.of(&set.nfa, if (set.all) |*d| d else return null, set.id);
 }
 
 pub fn engines(set: *const Set) Engines {

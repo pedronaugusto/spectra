@@ -29,3 +29,12 @@ test "a cache serves one iteration at a time" {
     };
     for (mistakes) |mistake| try stops(mistake, "a cache serves one iteration at a time");
 }
+
+test "a cache serves the pattern it was made for, and no other of its shape" {
+    const mistakes = [_][]const u8{
+        "cache_is_match", "cache_find",    "cache_captures",   "cache_find_all",
+        "cache_split",    "cache_replace", "cache_lookaround",
+    };
+    for (mistakes) |mistake| try stops(mistake, "a cache searches the pattern it was made for");
+    try stops("cache_automaton", "a cache steps the automaton it was made for");
+}

@@ -33,6 +33,14 @@ const Mistake = enum {
     iteration_split,
     iteration_split_groups,
     iteration_replace,
+    cache_is_match,
+    cache_find,
+    cache_captures,
+    cache_find_all,
+    cache_split,
+    cache_replace,
+    cache_lookaround,
+    cache_automaton,
 };
 
 /// A replacement that searches on the cache the matches it replaces come from.
@@ -68,6 +76,13 @@ pub fn main(init: std.process.Init) !void {
     var split = re.split(&cache, "abab", .{});
     var each = re.findAll(&cache, "abab", .{});
     var other = re.findAll(&cache, "abab", .{});
+    // Two patterns of one shape: their caches differ in nothing but what they were made for.
+    var one = try Regex.compile(init.gpa, "[a-m]+[n-z]", .{});
+    defer one.deinit();
+    var two = try Regex.compile(init.gpa, "[a-m][n-z]+", .{});
+    defer two.deinit();
+    var one_cache = try one.cache(init.gpa);
+    defer one_cache.deinit();
     const past: Regex.SearchOptions = .{ .span = .{ .start = 1, .end = 4 } };
     switch (mistake) {
         .span_is_match => _ = try re.isMatch(&cache, "abc", past),
@@ -115,6 +130,35 @@ pub fn main(init: std.process.Init) !void {
             var searching: Searching = .{ .re = &re, .cache = &cache };
             var out: std.Io.Writer.Discarding = .init(&.{});
             _ = try re.replace(&cache, &out.writer, "abab", .{ .call = .{ .context = &searching, .write = Searching.write } }, .{});
+        },
+        .cache_is_match => _ = try two.isMatch(&one_cache, "aan", .{}),
+        .cache_find => _ = try two.find(&one_cache, "aan", .{}),
+        .cache_captures => _ = try two.captures(&one_cache, "aan", .{}),
+        // Refused where it is given, before a match is asked for.
+        .cache_find_all => _ = two.findAll(&one_cache, "aan", .{}),
+        .cache_split => _ = two.split(&one_cache, "aan", .{}),
+        .cache_replace => {
+            var out: std.Io.Writer.Discarding = .init(&.{});
+            _ = try two.replace(&one_cache, &out.writer, "aan", .{ .literal = "" }, .{});
+        },
+        .cache_lookaround => {
+            var ahead = try Regex.compile(init.gpa, "a(?=b)", .{ .syntax = .{ .dialect = .ecmascript } });
+            defer ahead.deinit();
+            var ahead_cache = try ahead.cache(init.gpa);
+            defer ahead_cache.deinit();
+            var other_ahead = try Regex.compile(init.gpa, "b(?=a)", .{ .syntax = .{ .dialect = .ecmascript } });
+            defer other_ahead.deinit();
+            _ = try other_ahead.find(&ahead_cache, "ab", .{});
+        },
+        // Another pattern compiled where the first one was.
+        .cache_automaton => {
+            var place = try Regex.compile(init.gpa, "[a-m]+[n-z]", .{});
+            defer place.deinit();
+            var walk = try place.automaton().?.cache(init.gpa);
+            defer walk.deinit();
+            place.deinit();
+            place = try Regex.compile(init.gpa, "[a-m][n-z]+", .{});
+            _ = try place.automaton().?.start(&walk, .{});
         },
     }
 }

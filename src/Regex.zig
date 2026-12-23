@@ -15,6 +15,7 @@ const Regex = @This();
 const std = @import("std");
 const aegis = @import("aegis");
 const Allocator = std.mem.Allocator;
+const identity = @import("identity.zig");
 const Syntax = @import("Syntax.zig");
 const Limits = @import("Limits.zig");
 const Charged = @import("Charged.zig");
@@ -76,6 +77,9 @@ look: ?Look = null,
 /// The pattern's dialect, which says how a replacement template names groups and how `split`
 /// splits.
 dialect: Syntax.Dialect = .rust,
+/// This pattern's identity (identity.zig): nothing else compiled in the process shares it, the same
+/// pattern compiled again among them.
+id: u64,
 
 /// What a pattern with lookaround searches with. `find`, `captures` and `findAll` run the PikeVM
 /// over the main automaton's `check` states, answered by rows stored before it reads a byte
@@ -221,7 +225,7 @@ pub fn compile(gpa: Allocator, pattern: []const u8, options: Options) CompileErr
         return error.TooLarge;
     }
     const stepper = lazy.build(&nfa, options.limits.lazy_dfa.raw(), .forward, .all);
-    return .{ .gpa = gpa, .nfa = nfa, .dfa = dfa, .reverse = reverse, .strategy = strategy, .backtracker = backtracker, .onepass = one, .prefilter = prefilter, .suffix = suffix, .inner = inner, .stepper = stepper, .dialect = options.syntax.dialect };
+    return .{ .gpa = gpa, .nfa = nfa, .dfa = dfa, .reverse = reverse, .strategy = strategy, .backtracker = backtracker, .onepass = one, .prefilter = prefilter, .suffix = suffix, .inner = inner, .stepper = stepper, .dialect = options.syntax.dialect, .id = identity.take() };
 }
 
 /// A pattern with lookaround: the main automaton with `check` states, on the PikeVM alone, the
@@ -308,7 +312,7 @@ fn lookaroundWithin(charged: *Charged, arena: Allocator, hir: *const Hir, option
         .row_dfas = row_dfas,
         .match_dfa = match_dfa,
     };
-    var re: Regex = .{ .gpa = gpa, .nfa = nfa, .dfa = null, .reverse = null, .strategy = .pikevm, .backtracker = null, .onepass = null, .prefilter = null, .suffix = null, .inner = null, .look = look, .dialect = options.syntax.dialect };
+    var re: Regex = .{ .gpa = gpa, .nfa = nfa, .dfa = null, .reverse = null, .strategy = .pikevm, .backtracker = null, .onepass = null, .prefilter = null, .suffix = null, .inner = null, .look = look, .dialect = options.syntax.dialect, .id = identity.take() };
     if (aegis.units.Bytes(usize).fromRaw(re.cacheBytesChecked() orelse std.math.maxInt(usize)).compare(options.limits.cache) == .gt) {
         if (options.diagnostics) |d| d.* = .{ .span = whole, .reason = .cache_too_large };
         return error.TooLarge;
@@ -548,7 +552,7 @@ pub const Engines = struct {
 /// The stepping automaton over the pattern (Automaton.zig); null where it has no lazy DFA, or one
 /// with quit bytes (a Unicode word boundary). `re` stays where it is while the automaton is used.
 pub fn automaton(re: *const Regex) ?Automaton {
-    return Automaton.of(&re.nfa, if (re.stepper) |*d| d else return null);
+    return Automaton.of(&re.nfa, if (re.stepper) |*d| d else return null, re.id);
 }
 
 pub fn engines(re: *const Regex) Engines {
@@ -566,11 +570,14 @@ pub fn deinit(re: *Regex) void {
     re.* = undefined;
 }
 
-/// What one task's searches of this pattern need, allocated once. It serves one iteration at a
-/// time: a search begun on it ends every `Matches` and `Splits` begun before.
+/// What one task's searches of this pattern need, allocated once. It serves the `Regex` it was
+/// made for, checked in every build, and one iteration at a time: a search begun on it ends every
+/// `Matches` and `Splits` begun before.
 pub const Cache = struct {
     /// Private: the allocator `cache` took, which `deinit` frees with.
     gpa: Allocator,
+    /// The pattern it was made for, by its identity.
+    regex: u64,
     pike: pikevm.Cache,
     /// The last match's groups, where a search asked for them.
     groups: []?Span,
@@ -763,6 +770,7 @@ pub fn cache(re: *const Regex, gpa: Allocator) Allocator.Error!Cache {
     const look_match_lazy: ?lazy.Cache = if (re.look) |*l| (if (l.match_dfa) |*sc| (if (sc.dfa) |*d| try lazy.Cache.init(gpa, d) else null) else null) else null;
     return .{
         .gpa = gpa,
+        .regex = re.id,
         .pike = pike,
         .groups = groups,
         .lazy = forward,
@@ -778,6 +786,10 @@ pub fn cache(re: *const Regex, gpa: Allocator) Allocator.Error!Cache {
         .look_row_lazy = look_row_lazy,
         .look_match_lazy = look_match_lazy,
     };
+}
+
+fn checkCache(re: *const Regex, c: *const Cache) void {
+    aegis.assert.invariant(c.regex == re.id, "a cache searches the pattern it was made for");
 }
 
 /// What the PikeVM searches: the input cut at the match's end where the lazy DFA found one, null
@@ -953,6 +965,7 @@ pub const Search = enum { is_match, find, captures, find_all };
 /// Whether some match is where `options` look in `haystack`. `error.HaystackTooLong` only as
 /// `SearchError` says, never otherwise.
 pub fn isMatch(re: *const Regex, c: *Cache, haystack: []const u8, options: SearchOptions) SearchError!bool {
+    re.checkCache(c);
     var input: Input = .from(haystack, options);
     c.generation += 1;
     if (re.look) |*l| {
@@ -974,6 +987,7 @@ pub fn isMatch(re: *const Regex, c: *Cache, haystack: []const u8, options: Searc
 /// The leftmost-first match where `options` look in `haystack`. `error.HaystackTooLong` only as
 /// `SearchError` says, never otherwise.
 pub fn find(re: *const Regex, c: *Cache, haystack: []const u8, options: SearchOptions) SearchError!?Span {
+    re.checkCache(c);
     const input: Input = .from(haystack, options);
     c.generation += 1;
     try re.rows(c, haystack, .one);
@@ -1164,6 +1178,7 @@ fn slotted(re: *const Regex, c: *Cache, input: Input, slots: []?usize) ?usize {
 /// at its start: the preferred match from there ends where they said, so its captures are the
 /// leftmost-first match's. `error.HaystackTooLong` only as `SearchError` says, never otherwise.
 pub fn captures(re: *const Regex, c: *Cache, haystack: []const u8, options: SearchOptions) SearchError!?Groups {
+    re.checkCache(c);
     const input: Input = .from(haystack, options);
     c.generation += 1;
     try re.rows(c, haystack, .one);
@@ -1217,6 +1232,7 @@ fn capturesOf(re: *const Regex, c: *Cache, input: Input) ?Groups {
 /// four times the work). Leftmost-first matching is like this in every engine, regex's among
 /// them; a caller iterating over untrusted haystacks bounds them by span.
 pub fn findAll(re: *const Regex, c: *Cache, haystack: []const u8, options: SearchOptions) Matches {
+    re.checkCache(c);
     return .{ .re = re, .cache = c, .input = .from(haystack, options) };
 }
 

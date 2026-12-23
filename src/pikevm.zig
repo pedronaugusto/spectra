@@ -171,7 +171,8 @@ pub const Cache = struct {
     stack: []Follow,
     /// Every slot of the automaton, for a search that wants them all.
     slots: []?usize,
-    /// The automaton it was made for, by its states: a cache of another is refused.
+    /// The states of the automaton it was made for: a cache of another size is refused here, and one
+    /// of another pattern by what owns both (`Regex`, `Set`).
     states: usize,
     /// States entered by the last search, summed over its positions.
     visited: usize = 0,

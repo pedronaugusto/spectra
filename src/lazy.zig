@@ -333,7 +333,8 @@ pub const Cache = struct {
     /// A state's seeds and then its patterns, as `next` interns them.
     joined: []Key,
     stack: []Explore,
-    /// The automaton it was made for, by its threads: a cache of another is refused.
+    /// The threads of the automaton it was made for: a cache of another size is refused here, and
+    /// one of another pattern by what owns both (`Regex`, `Set`, `Automaton`).
     threads: u32,
     /// Clears since the cache was made, and bytes read and states built since the last.
     clears: u32 = 0,

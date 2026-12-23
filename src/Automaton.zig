@@ -33,6 +33,8 @@ const lazy = @import("lazy.zig");
 
 nfa: *const Nfa,
 dfa: *const lazy.Dfa,
+/// The identity of the pattern or set it steps (identity.zig).
+owner: u64,
 
 pub const StepError = error{
     /// The store cleared too often for the bytes stepped: answer by the searches (the recipe).
@@ -61,8 +63,8 @@ pub const Cache = struct {
     /// Private: the allocator `cache` took, which `deinit` frees with.
     gpa: Allocator,
     lazy: lazy.Cache,
-    /// The automaton it was made for.
-    dfa: *const lazy.Dfa,
+    /// The pattern or set whose automaton it was made for.
+    owner: u64,
 
     pub fn deinit(c: *Cache) void {
         c.lazy.deinit(c.gpa);
@@ -75,16 +77,16 @@ pub const Cache = struct {
     }
 };
 
-/// The automaton over `nfa` and its lazy DFA of the all kind; null where that DFA has quit bytes
+/// The automaton over the `nfa` of the pattern or set `owner` and its lazy DFA of the all kind; null where that DFA has quit bytes
 /// (a Unicode word boundary reads more than one byte, which a step cannot).
-pub fn of(nfa: *const Nfa, dfa: *const lazy.Dfa) ?Automaton {
+pub fn of(nfa: *const Nfa, dfa: *const lazy.Dfa, owner: u64) ?Automaton {
     aegis.assert.invariant(dfa.direction == .forward and dfa.kind == .all, "the stepping automaton is a forward lazy DFA of the all kind");
     if (dfa.quit != null) return null;
-    return .{ .nfa = nfa, .dfa = dfa };
+    return .{ .nfa = nfa, .dfa = dfa, .owner = owner };
 }
 
 pub fn cache(a: Automaton, gpa: Allocator) Allocator.Error!Cache {
-    return .{ .gpa = gpa, .lazy = try .init(gpa, a.dfa), .dfa = a.dfa };
+    return .{ .gpa = gpa, .lazy = try .init(gpa, a.dfa), .owner = a.owner };
 }
 
 pub fn start(a: Automaton, c: *Cache, at: Start) StepError!State {
@@ -133,5 +135,5 @@ fn stateOf(c: *const Cache, id: u32) State {
 }
 
 fn check(a: Automaton, c: *const Cache) void {
-    aegis.assert.invariant(c.dfa == a.dfa, "a cache steps the automaton it was made for");
+    aegis.assert.invariant(c.owner == a.owner, "a cache steps the automaton it was made for");
 }

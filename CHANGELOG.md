@@ -25,6 +25,9 @@ follow [Semantic Versioning](https://semver.org/).
 - `Regex.replace` and `split` take no slice of groups; `limit` is in their options: `.{ .limit = 1 }`.
 - A cache serves one iteration at a time, checked in every build: `Matches`, `Splits` and `replace` refuse to go on
   once another search begins on their cache. A search inside the loop takes a cache of its own.
+- A cache serves the `Regex` it was made for, checked in every build: a search with a cache of another one, the same
+  pattern compiled twice among them, is refused. An `Automaton.Cache` is held the same way to its pattern or set, whose
+  identity `Automaton.of` takes.
 
 ### Fixed
 

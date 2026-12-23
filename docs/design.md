@@ -23,7 +23,8 @@ Imports stay within a layer or go down. From the bottom:
   the shuffle. `x86_ssse3.zig`, `x86_avx2.zig` and `arm_neon.zig` each hold one instruction's
   wrapper. Each is a build module of its own (`ci/layers.zig` `modules`).
 - **vocabulary**: `Syntax.zig` (dialect and flags), `Limits.zig`, `Charged.zig` (a charging
-  allocator), `SparseSet.zig`, `utf8.zig`.
+  allocator), `SparseSet.zig`, `identity.zig` (what tells one compiled pattern from another),
+  `utf8.zig`.
 - **syntax**: `syntax/Ast.zig`, `syntax/diagnostic.zig`, `syntax/parse.zig` (Rust),
   `syntax/ecma.zig` (ECMAScript, and ECMA-262 validity).
 - **hir**: `hir/ranges.zig` (range sets), `Hir.zig`, `hir/translate.zig`, `hir/literals.zig`,
@@ -294,6 +295,11 @@ anchor, a pattern with lookaround answers it as `find` does, under `find`'s `lon
 `captures` and `nextCaptures` return the match's groups, a slice in the `Cache` that its next search
 writes over. The cache allocates it once, and `cacheBytes` counts it, so no search allocates.
 
+Each `Regex` takes a process-wide identity at compile, as a `Set` does (`identity.zig`), and its
+`Cache` carries it. Every search checks it, in every build: a cache holds states built from its own
+pattern's automaton, and one of another pattern may have the same sizes. An `Automaton.Cache` carries
+the identity of the pattern or set it steps.
+
 A `Cache` serves one iteration at a time. `Matches` and `Splits` build lookaround's rows once, at
 their first step, and read the groups from the cache; another search on the same cache replaces
 both. So every search raises `Cache.generation`, and an iteration keeps the one it began at and
@@ -373,9 +379,9 @@ kernel module with that module's instructions.
 - The pattern is untrusted: any bytes. Parsing, translation and compiling are bounded by `Limits`
   before allocating.
 - A caller's mistake is `aegis.assert.invariant`, checked in every build. Examples: a span outside the
-  haystack, a search on a cache another iteration still reads, a cache or a `Set.Patterns` of another
-  set or automaton, or a match read against another set. The tests make each of the first two in a
-  program of its own (`src/testing/mistakes.zig`) and read why it stopped.
+  haystack, a search on a cache another iteration still reads, a cache of another pattern, set or
+  automaton, a `Set.Patterns` of another set, or a match read against another set. The tests make each
+  of the first three in a program of its own (`src/testing/mistakes.zig`) and read why it stopped.
 - A `Regex` or `Set` is immutable and shared by any number of threads. A `Cache` belongs to one
   thread. Each cache keeps the allocator that made it, and its `deinit` takes none.
 - NFA state ids are `aegis.handle.Index(Nfa, u32)`.
