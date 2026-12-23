@@ -65,6 +65,10 @@ test "ECMAScript's templates: GetSubstitution's forms" {
     try expectReplaced("$3", "(a)(b)", ecma, "ab", t("$3"), null);
     try expectReplaced("b-a", "(?<x>a)(?<y>b)", ecma, "ab", t("$<y>-$<x>"), null);
     try expectReplaced("", "(?<x>a)(?<y>b)", ecma, "ab", t("$<z>"), null);
+    // A name several alternatives give is the group of the one taken.
+    try expectReplaced("[a]", "(?<y>a)|(?<y>b)", ecma, "a", t("[$<y>]"), null);
+    try expectReplaced("[b]", "(?<y>a)|(?<y>b)", ecma, "b", t("[$<y>]"), null);
+    try expectReplaced("2026.11 2026.11", "(?<y>\\d{4})-(?<m>\\d\\d)|(?<m>\\d\\d)/(?<y>\\d{4})", ecma, "2026-11 11/2026", t("$<y>.$<m>"), null);
     // Without named groups, `$<` is literal.
     try expectReplaced("$<x>", "(a)(b)", ecma, "ab", t("$<x>"), null);
     try expectReplaced("$<x", "(?<x>a)", ecma, "a", t("$<x"), null);

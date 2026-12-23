@@ -804,7 +804,8 @@ pub fn captureCount(re: *const Regex) u32 {
     return re.nfa.groups;
 }
 
-/// The number of the group named `name`.
+/// The number of the group named `name`: the first of them where ECMAScript gives several
+/// alternatives one of that name each (`(?<y>a)|(?<y>b)`), of which a match sets at most one.
 pub fn captureIndex(re: *const Regex, name: []const u8) ?u32 {
     for (re.nfa.names, 0..) |n, i| {
         if (n) |got| if (std.mem.eql(u8, got, name)) return @intCast(i);
@@ -1432,7 +1433,10 @@ fn expandEcma(re: *const Regex, writer: *std.Io.Writer, template: []const u8, at
                 try writer.writeAll("$<");
                 return at + 2;
             }
-            if (re.captureIndex(rest[1..close.?])) |index| try writeGroup(writer, haystack, groups, index);
+            // Alternatives may each have a group of the name: at most one of them took part.
+            for (re.nfa.names, groups, 0..) |n, group, index| {
+                if (group != null and n != null and std.mem.eql(u8, n.?, rest[1..close.?])) try writeGroup(writer, haystack, groups, index);
+            }
             return at + 1 + close.? + 1;
         },
         else => {

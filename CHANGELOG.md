@@ -46,6 +46,8 @@ follow [Semantic Versioning](https://semver.org/).
   and a `]` first ends no range (`[]-a]` is `]`, `-` and `a`).
 - Under Rust's `x`, whitespace and comments are ignored everywhere in a class: before its `^`, before its first item, and
   around a range's `-`.
+- In an ECMAScript template, `$<name>` is the group that took part where several alternatives give one of that name
+  (`(?<y>a)|(?<y>b)`).
 
 ## [0.1.1] - 2026-12-20
 
