@@ -51,6 +51,11 @@ test "Rust's templates: $n, $name, ${...}, $$, and what names nothing" {
     try expectReplaced("", "(a)", .{}, "a", t("$9"), null);
     try expectReplaced("${", "a", .{}, "a", t("${"), null);
     try expectReplaced("[]b", "(x)?b", .{}, "b", t("[$1]b"), null);
+    // Braces around nothing name no group: empty, not the braces.
+    try expectReplaced("<>", "(a)", .{}, "a", t("<${}>"), null);
+    try expectReplaced("<>", "(a)", .{}, "a", t("<${a b}>"), null);
+    // A name is UTF-8: braces around other bytes are no reference.
+    try expectReplaced("${\xff}a", "(a)", .{}, "a", t("${\xff}$1"), null);
 }
 
 test "ECMAScript's templates: GetSubstitution's forms" {

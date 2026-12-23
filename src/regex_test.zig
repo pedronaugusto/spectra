@@ -214,6 +214,7 @@ test "a class's first hyphens stand for themselves, and x's whitespace nowhere i
         .{ .pattern = "(?x)[ a ]", .haystack = " a", .want = .{ .start = 1, .end = 2 } },
         .{ .pattern = "(?x)[a - z]", .haystack = " -m", .want = .{ .start = 2, .end = 3 } },
         .{ .pattern = "(?x)[ ^a]", .haystack = "ab", .want = .{ .start = 1, .end = 2 } },
+        .{ .pattern = "(?x)\u{a0}a\u{3000}b\u{85}", .haystack = " ab", .want = .{ .start = 1, .end = 3 } },
     }) |case| {
         errdefer std.debug.print("/{s}/\n", .{case.pattern});
         var re = try compiled(case.pattern, .{});

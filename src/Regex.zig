@@ -1366,24 +1366,25 @@ fn expandRust(re: *const Regex, writer: *std.Io.Writer, template: []const u8, at
         try writer.writeByte('$');
         return at + 2;
     }
-    var name: []const u8 = "";
+    var reference: ?[]const u8 = null;
     var after: usize = at + 1;
     if (rest.len > 0 and rest[0] == '{') {
-        if (std.mem.findScalar(u8, rest, '}')) |close| {
-            name = rest[1..close];
+        // Any text in braces names a group, or names none: `${}` too. A name is UTF-8.
+        if (std.mem.findScalar(u8, rest, '}')) |close| if (std.unicode.utf8ValidateSlice(rest[1..close])) {
+            reference = rest[1..close];
             after = at + 1 + close + 1;
-        }
+        };
     } else {
         var n: usize = 0;
         while (n < rest.len and isNameByte(rest[n])) n += 1;
-        name = rest[0..n];
+        if (n != 0) reference = rest[0..n];
         after = at + 1 + n;
     }
-    // Nothing that names a group: the `$` as it stands.
-    if (name.len == 0) {
+    // No reference: the `$` as it stands.
+    const name = reference orelse {
         try writer.writeByte('$');
         return at + 1;
-    }
+    };
     if (groupNumber(name)) |index| {
         try writeGroup(writer, haystack, groups, index);
     } else if (re.captureIndex(name)) |index| try writeGroup(writer, haystack, groups, index);

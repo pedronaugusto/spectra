@@ -58,6 +58,15 @@ follow [Semantic Versioning](https://semver.org/).
 - `findAll` anchored at `start` goes on a whole character after an empty match: `a*` over `éa` matches at 0 and at 2.
 - A group's name in the Rust dialect is regex-syntax's: `_` or an alphabetic character of any script, then those,
   numeric ones, `.`, `[` and `]`. `(?<année>x)` compiles, and `(?<.a>x)` and `(?<[a>x)` are refused.
+- Under Rust's `x`, whitespace is Unicode's White_Space (a no-break space, U+0085, U+3000), and it and comments are
+  ignored wherever regex-syntax ignores them: after a group's `(`, inside `\x41`, `\x{...}`, `\p{...}` and `\b{...}`,
+  inside a count, and before a count's lazy `?`. A comment after a class's `-` decides by its text whether the `-`
+  joins a range, as regex-syntax reads it.
+- Whitespace around a Rust count's digits is ignored without `x` too: `a{ 2 , 3 }` is `a{2,3}`.
+- A Rust class refuses a range that starts at a class (`[\d-a]`), with `class_range_bad_end`, as it refuses one that
+  ends at one. `[\d-]` is still a digit or `-`.
+- In a Rust template, `${}` is a reference to no group and gives nothing, and braces around bytes that are not UTF-8
+  are no reference and stand as written.
 - In a Rust template, a group's number is decimal digits, after a `+` or not, as Rust's `usize` reads one: `$0_1` and
   `${-0}` name a group, and give nothing where there is none.
 - A set's lazy DFA orders the patterns that match at one place by a sort: building a transition no longer costs the

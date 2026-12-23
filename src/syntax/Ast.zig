@@ -103,7 +103,8 @@ pub const Perl = struct {
 };
 
 /// `\pN`, `\p{Greek}`, `\p{sc=Greek}`, `\p{^Greek}`, `\PN`: names borrowed from the pattern,
-/// resolved against xenoglyph's properties when translated.
+/// or from the arena where `x` left something out of them, resolved against xenoglyph's
+/// properties when translated.
 pub const Unicode = struct {
     /// The property, or the value alone (`Greek`, `L`).
     name: []const u8,

@@ -112,15 +112,33 @@ const Parser = struct {
         return cp;
     }
 
+    /// The bytes of the White_Space character at the cursor, which Rust's `char::is_whitespace`
+    /// names, or 0 where there is none.
+    fn whitespace(p: *const Parser) u32 {
+        const b = p.peek() orelse return 0;
+        if (b < 0x80) return @intFromBool(b == ' ' or (b >= '\t' and b <= '\r'));
+        const n = std.unicode.utf8ByteSequenceLength(b) catch return 0;
+        if (@as(usize, p.at) + n > p.pattern.len) return 0;
+        const cp = utf8.decode(p.pattern[p.at..][0..n]) catch return 0;
+        for (properties.whiteSpaceRanges()) |r| if (cp >= r[0] and cp <= r[1]) return n;
+        return 0;
+    }
+
+    fn skipWhitespace(p: *Parser) void {
+        while (true) {
+            const n = p.whitespace();
+            if (n == 0) return;
+            p.at += n;
+        }
+    }
+
     /// Under `x`: whitespace and `#` comments to the end of the line go.
     fn skipIgnored(p: *Parser, ignore_whitespace: bool) void {
         if (!ignore_whitespace) return;
-        while (p.peek()) |b| {
-            if (b == ' ' or b == '\t' or b == '\n' or b == '\r' or b == 0x0b or b == 0x0c) {
-                p.at += 1;
-            } else if (b == '#') {
-                while (p.peek()) |c| : (p.at += 1) if (c == '\n') break;
-            } else break;
+        while (true) {
+            p.skipWhitespace();
+            if (p.peek() != '#') return;
+            while (p.peek()) |c| : (p.at += 1) if (c == '\n') break;
         }
     }
 
@@ -202,7 +220,7 @@ const Parser = struct {
                     try frame.items.append(p.arena, try p.add(start, .{ .assertion = .end_line }));
                 },
                 '\\' => {
-                    const kind = try p.escape(false);
+                    const kind = try p.escape(false, frame.ignore_whitespace);
                     try frame.items.append(p.arena, try p.add(start, kind));
                 },
                 else => {
@@ -228,6 +246,7 @@ const Parser = struct {
     /// After `(`: a capture, a named capture, a non-capturing group (with flags or none), or
     /// `(?flags)` alone, which sets them for the rest of `frame` and opens nothing.
     fn groupOpening(p: *Parser, start: u32, frame: *Frame) Error!?Frame {
+        p.skipIgnored(frame.ignore_whitespace);
         if (p.peek() != '?') {
             p.captures += 1;
             return .{ .open = start, .group = .{ .capture = .{ .index = p.captures, .name = null } }, .alternative_start = p.at, .ignore_whitespace = frame.ignore_whitespace };
@@ -340,17 +359,17 @@ const Parser = struct {
             '?' => max = 1,
             '{' => {
                 p.skipIgnored(frame.ignore_whitespace);
-                min = try p.count(start);
-                p.skipIgnored(frame.ignore_whitespace);
+                min = try p.count(start, frame.ignore_whitespace);
                 if (p.peek() == ',') {
                     p.at += 1;
                     p.skipIgnored(frame.ignore_whitespace);
-                    max = if (p.peek() == '}') null else try p.count(start);
+                    max = if (p.peek() == '}') null else try p.count(start, frame.ignore_whitespace);
                 } else max = min;
-                p.skipIgnored(frame.ignore_whitespace);
                 if (p.peek() != '}') return p.fail(start, p.at, .repetition_count_invalid);
                 p.at += 1;
                 if (max) |m| if (m < min) return p.fail(start, p.at, .repetition_count_out_of_order);
+                // Before a count's lazy `?` alone: `a* ?` repeats `a*`.
+                p.skipIgnored(frame.ignore_whitespace);
             },
             else => aegis.assert.never("only *, +, ? and { reach repetition"),
         }
@@ -365,22 +384,29 @@ const Parser = struct {
         try frame.items.append(p.arena, try p.add(target_node.span.start, .{ .repetition = .{ .min = min, .max = max, .greedy = greedy, .sub = target } }));
     }
 
-    fn count(p: *Parser, start: u32) Error!u32 {
-        const digits = p.at;
+    /// A count's digits, with whitespace before them and after, `x` or not; under `x`, between
+    /// them too.
+    fn count(p: *Parser, start: u32, ignore_whitespace: bool) Error!u32 {
+        p.skipWhitespace();
+        var any = false;
         var value: u64 = 0;
         while (p.peek()) |c| {
             if (!std.ascii.isDigit(c)) break;
             value = value * 10 + (c - '0');
             if (value > p.limits.repetition.widen(u64)) return p.tooLarge(start, .repetition_count_too_large);
+            any = true;
             p.at += 1;
+            p.skipIgnored(ignore_whitespace);
         }
-        if (p.at == digits) return p.fail(start, p.at, .repetition_count_invalid);
+        if (!any) return p.fail(start, p.at, .repetition_count_invalid);
+        p.skipWhitespace();
         return @intCast(value);
     }
 
     /// After `\`: a literal, an assertion, a Perl class or a Unicode class. In a class, an
-    /// assertion is refused.
-    fn escape(p: *Parser, in_class: bool) Error!Ast.Kind {
+    /// assertion is refused. Under `x`, what is ignored may stand between the letter and what it
+    /// takes, and inside that.
+    fn escape(p: *Parser, in_class: bool, ignore_whitespace: bool) Error!Ast.Kind {
         const start = p.at;
         p.at += 1;
         const c = p.peek() orelse return p.fail(start, p.at, .escape_unexpected_end);
@@ -393,23 +419,24 @@ const Parser = struct {
             'r' => .{ .literal = '\r' },
             'v' => .{ .literal = 0x0b },
             'x' => blk: {
+                p.skipIgnored(ignore_whitespace);
                 const braced = p.peek() == '{';
-                const value = try p.hex(start, 2);
+                const value = try p.hex(start, 2, ignore_whitespace);
                 if (!braced and value >= 0x80) break :blk .{ .byte = @intCast(value) };
                 break :blk .{ .literal = value };
             },
-            'u' => .{ .literal = try p.hex(start, 4) },
-            'U' => .{ .literal = try p.hex(start, 8) },
+            'u' => .{ .literal = try p.hex(start, 4, ignore_whitespace) },
+            'U' => .{ .literal = try p.hex(start, 8, ignore_whitespace) },
             'd', 'D' => .{ .perl = .{ .class = .digit, .negated = c == 'D' } },
             's', 'S' => .{ .perl = .{ .class = .space, .negated = c == 'S' } },
             'w', 'W' => .{ .perl = .{ .class = .word, .negated = c == 'W' } },
-            'p', 'P' => .{ .unicode = try p.unicodeClass(start, c == 'P') },
+            'p', 'P' => .{ .unicode = try p.unicodeClass(start, c == 'P', ignore_whitespace) },
             'A' => .{ .assertion = .start_text },
             'z' => .{ .assertion = .end_text },
             'B' => .{ .assertion = .not_word_boundary },
             '<' => .{ .assertion = .word_start },
             '>' => .{ .assertion = .word_end },
-            'b' => .{ .assertion = try p.wordBoundary() },
+            'b' => .{ .assertion = p.wordBoundary(ignore_whitespace) },
             else => blk: {
                 // Any other ASCII punctuation, or a space, stands for itself.
                 if (c < 0x80 and !std.ascii.isAlphanumeric(c) and c != '<' and c != '>') break :blk .{ .literal = c };
@@ -421,37 +448,55 @@ const Parser = struct {
     }
 
     /// `\b`, or `\b{start}`, `\b{end}`, `\b{start-half}`, `\b{end-half}`.
-    fn wordBoundary(p: *Parser) Error!Ast.Assertion {
+    fn wordBoundary(p: *Parser, ignore_whitespace: bool) Ast.Assertion {
         if (p.peek() != '{') return .word_boundary;
         const names = [_]struct { []const u8, Ast.Assertion }{
-            .{ "{start}", .word_start }, .{ "{end}", .word_end }, .{ "{start-half}", .word_start_half }, .{ "{end-half}", .word_end_half },
+            .{ "start", .word_start }, .{ "end", .word_end }, .{ "start-half", .word_start_half }, .{ "end-half", .word_end_half },
         };
-        for (names) |entry| if (p.startsWith(entry[0])) {
-            p.at += @intCast(entry[0].len);
+        const brace = p.at;
+        p.at += 1;
+        p.skipIgnored(ignore_whitespace);
+        var word: [names[2][0].len]u8 = undefined;
+        var len: usize = 0;
+        while (p.peek()) |c| {
+            if (len == word.len or !(std.ascii.isAlphabetic(c) or c == '-')) break;
+            word[len] = c;
+            len += 1;
+            p.at += 1;
+            p.skipIgnored(ignore_whitespace);
+        }
+        if (p.peek() == '}') for (names) |entry| if (std.mem.eql(u8, word[0..len], entry[0])) {
+            p.at += 1;
             return entry[1];
         };
         // `\b` then a counted repetition, as `\b{2}`: the brace is the repetition's.
+        p.at = brace;
         return .word_boundary;
     }
 
     /// A code point in hexadecimal: `fixed` digits, or any count in braces.
-    fn hex(p: *Parser, start: u32, fixed: u32) Error!u21 {
+    fn hex(p: *Parser, start: u32, fixed: u32, ignore_whitespace: bool) Error!u21 {
         var value: u32 = 0;
+        p.skipIgnored(ignore_whitespace);
         if (p.peek() == '{') {
             p.at += 1;
-            const digits = p.at;
+            p.skipIgnored(ignore_whitespace);
+            var any = false;
             while (p.peek()) |c| {
                 if (c == '}') break;
                 const d = std.fmt.charToDigit(c, 16) catch return p.fail(start, p.at + 1, .escape_hex_invalid);
                 value = value * 16 + d;
                 if (value > 0x10ffff) return p.fail(start, p.at + 1, .code_point_invalid);
+                any = true;
                 p.at += 1;
+                p.skipIgnored(ignore_whitespace);
             }
-            if (p.atEnd() or p.at == digits) return p.fail(start, p.at, .escape_hex_invalid);
+            if (p.atEnd() or !any) return p.fail(start, p.at, .escape_hex_invalid);
             p.at += 1;
         } else {
             var n: u32 = 0;
             while (n < fixed) : (n += 1) {
+                p.skipIgnored(ignore_whitespace);
                 const c = p.peek() orelse return p.fail(start, p.at, .escape_hex_invalid);
                 const d = std.fmt.charToDigit(c, 16) catch return p.fail(start, p.at + 1, .escape_hex_invalid);
                 value = value * 16 + d;
@@ -465,8 +510,9 @@ const Parser = struct {
 
     /// After `\p` or `\P`: one letter, or a name in braces, `^` negating, `=`, `:` or `!=` before
     /// a value.
-    fn unicodeClass(p: *Parser, start: u32, upper: bool) Error!Ast.Unicode {
+    fn unicodeClass(p: *Parser, start: u32, upper: bool, ignore_whitespace: bool) Error!Ast.Unicode {
         var negated = upper;
+        p.skipIgnored(ignore_whitespace);
         if (p.peek() != '{') {
             const c = p.peek() orelse return p.fail(start, p.at, .unicode_class_invalid);
             if (!std.ascii.isAlphabetic(c)) return p.fail(start, p.at + 1, .unicode_class_invalid);
@@ -474,10 +520,8 @@ const Parser = struct {
             return .{ .name = p.pattern[p.at - 1 .. p.at], .value = null, .negated = negated };
         }
         p.at += 1;
-        const body_start = p.at;
-        while (p.peek()) |c| : (p.at += 1) if (c == '}') break;
+        var body = try p.classBody(ignore_whitespace);
         if (p.atEnd()) return p.fail(start, p.at, .unicode_class_invalid);
-        var body = p.pattern[body_start..p.at];
         p.at += 1;
         if (body.len != 0 and body[0] == '^') {
             negated = !negated;
@@ -493,6 +537,25 @@ const Parser = struct {
         }
         if (body.len == 0) return p.fail(start, p.at, .unicode_class_invalid);
         return .{ .name = body, .value = null, .negated = negated };
+    }
+
+    /// What stands before the `}` of a `\p{...}`, or before the pattern's end: the pattern's own
+    /// bytes, or under `x` a copy without what is ignored.
+    fn classBody(p: *Parser, ignore_whitespace: bool) Error![]const u8 {
+        const start = p.at;
+        if (!ignore_whitespace) {
+            while (p.peek()) |c| : (p.at += 1) if (c == '}') break;
+            return p.pattern[start..p.at];
+        }
+        var kept: std.ArrayList(u8) = .empty;
+        p.skipIgnored(true);
+        while (p.peek()) |c| {
+            if (c == '}') break;
+            try kept.append(p.arena, c);
+            p.at += 1;
+            p.skipIgnored(true);
+        }
+        return kept.items;
     }
 
     /// One class level being read: its items so far, and the operation they are the
@@ -545,15 +608,16 @@ const Parser = struct {
                 try p.openLevel(&levels, ignore_whitespace);
                 continue;
             }
-            const first = try p.classAtom();
+            const first = try p.classAtom(ignore_whitespace);
+            const first_end = p.at;
             p.skipIgnored(ignore_whitespace);
-            if (rangeEnd(first) != null and p.peek() == '-' and p.joinsRange(ignore_whitespace)) {
+            if (p.peek() == '-' and p.joinsRange(ignore_whitespace)) {
                 p.at += 1;
                 p.skipIgnored(ignore_whitespace);
                 const end_at = p.at;
-                const last = try p.classAtom();
+                const last = try p.classAtom(ignore_whitespace);
+                const low = rangeEnd(first) orelse return p.fail(at, first_end, .class_range_bad_end);
                 const high = rangeEnd(last) orelse return p.fail(end_at, p.at, .class_range_bad_end);
-                const low = rangeEnd(first).?;
                 if (high < low) return p.fail(at, p.at, .class_range_out_of_order);
                 if (first == .byte or last == .byte) {
                     try level.items.append(p.arena, .{ .hex_range = .{ .ends = .{ low, high }, .hex = .{ first == .byte, last == .byte } } });
@@ -574,11 +638,19 @@ const Parser = struct {
     }
 
     /// Whether the `-` at the cursor is `a-z`'s: not one that ends the class or begins an operator.
+    /// Under `x` a comment after it counts by what the comment says, as regex-syntax's
+    /// `peek_space` reads it: `[a- # z next` goes on to a range, `[a- # ] next` does not.
     fn joinsRange(p: *Parser, ignore_whitespace: bool) bool {
         const at = p.at;
         defer p.at = at;
         p.at += 1;
-        p.skipIgnored(ignore_whitespace);
+        if (ignore_whitespace) {
+            p.skipWhitespace();
+            if (p.peek() == '#') {
+                p.at += 1;
+                p.skipWhitespace();
+            }
+        }
         const c = p.peek() orelse return false;
         return c != ']' and c != '-';
     }
@@ -645,9 +717,9 @@ const Parser = struct {
     }
 
     /// One item of a class: a literal (escaped or not), a Perl or Unicode class.
-    fn classAtom(p: *Parser) Error!Ast.ClassItem {
+    fn classAtom(p: *Parser, ignore_whitespace: bool) Error!Ast.ClassItem {
         if (p.peek() == '\\') {
-            return switch (try p.escape(true)) {
+            return switch (try p.escape(true, ignore_whitespace)) {
                 .literal => |cp| .{ .literal = cp },
                 .byte => |b| .{ .byte = b },
                 .perl => |perl| .{ .perl = perl },
