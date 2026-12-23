@@ -106,6 +106,8 @@ test "the grammar's forms parse to their shapes" {
         .{ "a{2,}", "'a'{2,}" },
         .{ "a{2,5}?", "'a'{2,5}?" },
         .{ "(a)(?:b)(?<n>c)(?P<m>d)", "[(#1:'a')(?0-0:'b')(#2 n:'c')(#3 m:'d')]" },
+        // A name's characters are Unicode's: alphabetic, and past the first numeric ones too.
+        .{ "(?<année>a)(?<_1.[²]>b)(?P<名>c)", "[(#1 année:'a')(#2 _1.[²]:'b')(#3 名:'c')]" },
         .{ "(?i)a", "[(?1-0)'a']" },
         .{ "(?i-s:a)", "(?1-4:'a')" },
         .{ ".^$", "[.@start_line@end_line]" },
@@ -197,6 +199,14 @@ test "every refusal names its reason and points at its span" {
         .{ "(?i-)", .flag_dangling_negation, 3 },
         .{ "(?)", .flags_empty, 0 },
         .{ "(?<1a>x)", .group_name_invalid, 3 },
+        .{ "(?<.a>x)", .group_name_invalid, 3 },
+        .{ "(?<[a>x)", .group_name_invalid, 3 },
+        .{ "(?<²a>x)", .group_name_invalid, 3 },
+        .{ "(?<a-b>x)", .group_name_invalid, 3 },
+        .{ "(?<a€>x)", .group_name_invalid, 3 },
+        .{ "(?<>x)", .group_name_invalid, 3 },
+        .{ "(?<a", .group_name_invalid, 3 },
+        .{ "(?<a\xff>x)", .invalid_utf8, 4 },
         .{ "(?<a>x)(?<a>y)", .group_name_duplicate, 10 },
         .{ "\xff", .invalid_utf8, 0 },
     };

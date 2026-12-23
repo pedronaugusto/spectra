@@ -42,6 +42,19 @@ test "is-match, find, captures and names" {
     try expect.equal(@as(?Regex.Span, null), groups[3]);
 }
 
+test "a group's name may be any script's, and is found by its bytes" {
+    var re = try compiled("(?<année>\\d{4})-(?<月>\\d{2})", .{});
+    defer re.deinit();
+    var cache = try re.cache(gpa);
+    defer cache.deinit();
+    try expect.equal(@as(?u32, 1), re.captureIndex("année"));
+    try expect.equal(@as(?u32, 2), re.captureIndex("月"));
+    var buffer: [16]u8 = undefined;
+    var out: std.Io.Writer = .fixed(&buffer);
+    _ = try re.replace(&cache, &out, "2026-11", .{ .template = "${月}/${année}" }, .{});
+    try testing.expectEqualStrings("11/2026", out.buffered());
+}
+
 test "a span of the haystack is searched, its assertions seeing the whole haystack" {
     var re = try compiled("^a|b$", .{});
     defer re.deinit();

@@ -5,12 +5,14 @@
 const std = @import("std");
 const utf8 = @import("../utf8.zig");
 const aegis = @import("aegis");
+const xenoglyph = @import("xenoglyph");
 const Allocator = std.mem.Allocator;
 const Ast = @import("Ast.zig");
 const Syntax = @import("../Syntax.zig");
 const Limits = @import("../Limits.zig");
 const ecma = @import("ecma.zig");
 const diagnostic_zig = @import("diagnostic.zig");
+const properties = xenoglyph.properties;
 
 pub const Error = diagnostic_zig.Error;
 pub const Diagnostics = diagnostic_zig.Diagnostics;
@@ -234,11 +236,7 @@ const Parser = struct {
         if (p.startsWith("P<") or p.peek() == '<') {
             p.at += if (p.peek() == 'P') 2 else 1;
             const name_start = p.at;
-            while (p.peek()) |c| : (p.at += 1) if (c == '>') break;
-            if (p.atEnd()) return p.fail(name_start, p.at, .group_name_invalid);
-            const name = p.pattern[name_start..p.at];
-            p.at += 1;
-            if (!validName(name)) return p.fail(name_start, p.at - 1, .group_name_invalid);
+            const name = try p.groupName();
             for (p.names.items) |known| if (std.mem.eql(u8, known, name)) return p.fail(name_start, p.at - 1, .group_name_duplicate);
             try p.names.append(p.arena, name);
             p.captures += 1;
@@ -300,12 +298,33 @@ const Parser = struct {
         }
     }
 
-    fn validName(name: []const u8) bool {
-        if (name.len == 0 or std.ascii.isDigit(name[0])) return false;
-        for (name) |c| {
-            if (!(std.ascii.isAlphanumeric(c) or c == '_' or c == '.' or c == '[' or c == ']')) return false;
+    /// A group's name and its `>`, taken: one character or more, each a `nameChar`.
+    fn groupName(p: *Parser) Error![]const u8 {
+        const start = p.at;
+        var fits = true;
+        while (p.peek()) |b| {
+            if (b == '>') break;
+            const first = p.at == start;
+            if (!nameChar(try p.take(), first)) fits = false;
         }
-        return true;
+        if (p.atEnd() or p.at == start or !fits) return p.fail(start, p.at, .group_name_invalid);
+        const name = p.pattern[start..p.at];
+        p.at += 1;
+        return name;
+    }
+
+    /// regex-syntax's rule: a name begins with `_` or an alphabetic character, and goes on with
+    /// those, numeric ones, `.`, `[` and `]`.
+    fn nameChar(cp: u21, first: bool) bool {
+        if (cp == '_' or properties.core(cp).alphabetic) return true;
+        if (first) return false;
+        return switch (cp) {
+            '.', '[', ']' => true,
+            else => switch (properties.generalCategory(cp)) {
+                .decimal_number, .letter_number, .other_number => true,
+                else => false,
+            },
+        };
     }
 
     /// `*`, `+`, `?` or `{n}`, `{n,}`, `{n,m}`, then `?` for lazy, applied to the last item.
