@@ -1212,8 +1212,10 @@ test "a pattern's lookarounds are charged to Limits.nfa together" {
     const one = "(?<=(?:a{999}){20}b)";
     var alone = try compiled(one, ecma);
     alone.deinit();
+    const twelve = try repeatText(gpa, one, 12);
+    defer gpa.free(twelve);
     var diagnostics: Regex.Diagnostics = .{};
-    try expect.failure(error.TooLarge, Regex.compile(gpa, one ** 12, .{ .syntax = ecma, .diagnostics = &diagnostics }));
+    try expect.failure(error.TooLarge, Regex.compile(gpa, twelve, .{ .syntax = ecma, .diagnostics = &diagnostics }));
     try expect.equal(.nfa_too_large, diagnostics.reason);
 }
 
