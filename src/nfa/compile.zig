@@ -718,6 +718,8 @@ const Compiler = struct {
                 try c.heads.append(c.b.gpa, next);
             }
         }
+        // Surrogates alone, which UTF-8 encodes none of: a class nothing matches.
+        if (c.heads.items.len == 0) return .{ .start = try c.b.add(.fail), .end = target };
         if (c.heads.items.len == 1) return .{ .start = c.heads.items[0], .end = target };
         const start = try c.b.addUnion(c.heads.items.len, false);
         for (c.heads.items) |head| c.b.patch(start, head);

@@ -32,6 +32,8 @@ follow [Semantic Versioning](https://semver.org/).
   every byte of a `Set.Cache`: a few words of tables and bit sets were left out.
 - A chain of repetitions (`a++++...`) as long as `Limits.pattern` allows compiles in constant stack: the proofs behind
   the reverse suffix and reverse inner strategies walk it without recursing.
+- A class of surrogates alone (`[\uD800-\uDBFF]` under `u`, `\p{Surrogate}`, Rust's `\p{Cs}`) compiles to a class
+  that never matches, reversed as well as forward.
 
 ## [0.1.1] - 2026-12-20
 

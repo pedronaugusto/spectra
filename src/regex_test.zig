@@ -102,6 +102,31 @@ test "every match in turn, anchored: each starts where the last ended, or the on
     }
 }
 
+test "a class of surrogates alone compiles, and matches nothing" {
+    for ([_]struct { pattern: []const u8, syntax: Syntax, want: ?Regex.Span }{
+        .{ .pattern = "[\\uD800-\\uDBFF]", .syntax = ecma, .want = null },
+        .{ .pattern = "[\\uD800-\\uDFFF]+a", .syntax = ecma, .want = null },
+        .{ .pattern = "\\p{Surrogate}", .syntax = ecma, .want = null },
+        .{ .pattern = "\\p{Cs}", .syntax = .{}, .want = null },
+        // The rest of the pattern still matches, and so does a lookaround that denies the class.
+        .{ .pattern = "a|\\p{Cs}", .syntax = .{}, .want = .{ .start = 0, .end = 1 } },
+        .{ .pattern = "(?![\\uD800-\\uDBFF])\\u00e9", .syntax = ecma, .want = .{ .start = 1, .end = 3 } },
+        .{ .pattern = "a(?=[\\uD800-\\uDBFF])", .syntax = ecma, .want = null },
+    }) |case| {
+        errdefer std.debug.print("/{s}/\n", .{case.pattern});
+        var re = try compiled(case.pattern, case.syntax);
+        defer re.deinit();
+        var cache = try re.cache(gpa);
+        defer cache.deinit();
+        for ([_][]const u8{ "", "\xed\xa0\x80", "\xed\xb0\x80a" }) |haystack| {
+            if (case.want == null) try expect.equal(null, try re.find(&cache, haystack, .{}));
+        }
+        const haystack = "a\u{e9}\u{d7ff}\u{e000}";
+        try expect.equal(case.want, try re.find(&cache, haystack, .{}));
+        try expect.equal(case.want != null, try re.isMatch(&cache, haystack, .{}));
+    }
+}
+
 fn expectGroups(pattern: []const u8, syntax: Syntax, haystack: []const u8, want: []const ?Regex.Span) !void {
     var re = try compiled(pattern, syntax);
     defer re.deinit();
