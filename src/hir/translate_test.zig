@@ -444,6 +444,40 @@ fn repeated(a: std.mem.Allocator, open: []const u8, item: []const u8, count: usi
     return p.items;
 }
 
+test "concatenations inside groups are gathered once, however deep, and hold no lookaround twice" {
+    var s: State = .{};
+    defer s.deinit();
+    const a = s.arena();
+    // What it is, whichever way it is grouped.
+    try expectText("(?:a(?:b(?i:c)(?:^|d))e){1}f", .{}, try text(a, "ab(?i:c)(?:^|d)ef", .{}));
+    try expectText("(?:(?:ab){1}c(?:de)){2}", .{}, "\"abcde\"{2,2}");
+    // Its memory is linear in the pattern: 64,000 parts under 250 groups, each with a part after.
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const inner = try repeated(a, "", "^", 64_000, "");
+    const pattern = try std.mem.concat(a, u8, &.{ try repeated(a, "", "(?:", 250, ""), inner, try repeated(a, "", ")^", 250, "") });
+    const hir = try hirOf(arena.allocator(), pattern, .{}, null);
+    try expect.equal(64_250, hir.childrenOf(hir.node(hir.root).concat).len);
+    try testing.expect(hir.children.len == 64_250 and hir.nodes.len <= 64_252);
+    const held = arena.queryCapacity();
+    testing.expect(held <= 128 * 1024 * 1024) catch |err| {
+        std.debug.print("{d} bytes held for a pattern of {d}\n", .{ held, pattern.len });
+        return err;
+    };
+    // Each lookaround under one parent alone, whatever is around it.
+    const nested = try hirOf(a, "(?=(?:a(?<=a)(?:(?!b)c))d)", ecma, null);
+    try expect.equal(3, nested.lookarounds);
+    var parents: [3]u32 = @splat(0);
+    for (nested.nodes) |node| switch (node) {
+        .concat, .alternation => |slice| for (nested.childrenOf(slice)) |child| switch (nested.node(child)) {
+            .lookaround => |la| parents[la.index] += 1,
+            else => {},
+        },
+        else => {},
+    };
+    try expect.equalSlices(u32, &.{ 0, 1, 1 }, &parents);
+}
+
 // Work, counted as the bytes translation is charged: each set operation writes what it reads
 // into a charged list, and a sort runs over a charged one. The bound is linear in what the
 // pattern names (its bytes, and the ranges of each property it names) and what the HIR holds.

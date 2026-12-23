@@ -34,6 +34,9 @@ test "lookahead and lookbehind, positive and negative, nested, through every sea
         .{ .pattern = "(?=a(?<!xa)b)\\w+", .haystack = "xab ab", .want = span(4, 6) },
         .{ .pattern = "(?<=^|,)\\w+(?=,|$)", .haystack = "a,bc,d", .want = span(0, 1) },
         .{ .pattern = "q(?=u)", .haystack = "qatar", .want = null },
+        // A lookaround inside a group inside a body, among the body's other parts.
+        .{ .pattern = "(?=(?:a(?<=a))b)", .haystack = "xab", .want = span(1, 1) },
+        .{ .pattern = "(?<=x(?:(?=a)a(?!c)))b", .haystack = "ab xab", .want = span(5, 6) },
         // Unbounded bodies, both ways.
         .{ .pattern = "(?<=a.*)z", .haystack = "zz a z", .want = span(5, 6) },
         .{ .pattern = "\\w(?=.*!$)", .haystack = "ab!", .want = span(0, 1) },
@@ -58,6 +61,20 @@ test "lookahead and lookbehind, positive and negative, nested, through every sea
     try expect.equal(span(2, 4), try it.next());
     try expect.equal(span(6, 7), try it.next());
     try expect.equal(null, try it.next());
+}
+
+test "a lookaround inside a group of another's body is that body's alone" {
+    var re = try Regex.compile(gpa, "(?=((?:a(?<=(a)))b))", .{ .syntax = ecma });
+    defer re.deinit();
+    try expect.equal(0, re.look.?.search.rows[1].parent);
+    var c = try re.cache(gpa);
+    defer c.deinit();
+    const groups = (try re.captures(&c, "xab", .{})).?;
+    try expect.equal(span(1, 1), groups[0]);
+    try expect.equal(span(1, 3), groups[1]);
+    try expect.equal(span(1, 2), groups[2]);
+    try expect.equal(null, try re.find(&c, "", .{}));
+    try expect.equal(false, try re.isMatch(&c, "", .{}));
 }
 
 fn compileAndFree(a: std.mem.Allocator, pattern: []const u8) !void {

@@ -12,7 +12,8 @@
 //! become, so a pattern past the limit here is one the build would refuse later (`TooLarge`,
 //! `nfa_too_large`). The work done on sets is bounded by the same charge: each step of a set
 //! operation writes a range it was charged for, and a sort runs over ranges charged. What the
-//! pattern's own shape needs (nodes, stacks) is linear in it, bounded by `Limits.pattern`.
+//! pattern's own shape needs (nodes, stacks) is linear in it, bounded by `Limits.pattern`: a
+//! concatenation inside groups inside concatenations is gathered once, by the outermost.
 //!
 //! Without `u` or `v` ECMA-262 reads UTF-16 code units, and the haystack here is UTF-8. A code
 //! point past U+FFFF written whole is matched whole. Half of one named alone (`\uD83D`, or a
@@ -94,10 +95,13 @@ pub fn translateCounted(arena: Allocator, ast: *const Ast, syntax: Syntax, limit
 }
 
 const Work = union(enum) {
-    visit: Ast.Index,
+    /// A node to translate. Spliced, it stands in a concatenation being gathered, which takes a
+    /// concatenation's parts as its own; otherwise it leaves one result.
+    visit: struct { index: Ast.Index, spliced: bool = false },
     /// Two code units that are one code point.
     pair: struct { cp: u21, span: Ast.Span },
-    concat: u32,
+    /// A concatenation gathered whole, groups inside groups: its parts are the results from here.
+    concat: usize,
     alternation: u32,
     repetition: Ast.Repetition,
     group: struct { capture: ?Capture, saved: Flags },
@@ -183,12 +187,11 @@ const Translator = struct {
     fn run(t: *Translator) Error!Hir {
         var work: std.ArrayList(Work) = .empty;
         var results: std.ArrayList(Hir.Index) = .empty;
-        try work.append(t.arena, .{ .visit = t.ast.root });
+        try work.append(t.arena, .{ .visit = .{ .index = t.ast.root } });
         while (work.pop()) |w| switch (w) {
-            .visit => |index| try t.visit(index, &work, &results),
+            .visit => |v| try t.visit(v.index, v.spliced, &work, &results),
             .pair => |p| try results.append(t.arena, try t.literal(p.cp, p.span)),
-            .concat => |n| {
-                const at = results.items.len - n;
+            .concat => |at| {
                 const joined = try t.concat(results.items[at..]);
                 results.shrinkRetainingCapacity(at);
                 try results.append(t.arena, joined);
@@ -202,9 +205,7 @@ const Translator = struct {
             .repetition => |r| {
                 const sub = results.pop().?;
                 const greedy = r.greedy != t.flags.swap_greed;
-                try results.append(t.arena, if (r.min == 1 and r.max == 1)
-                    sub
-                else if (r.max == 0)
+                try results.append(t.arena, if (r.max == 0)
                     try t.add(.empty)
                 else
                     try t.add(.{ .repetition = .{ .min = r.min, .max = r.max, .greedy = greedy, .sub = sub } }));
@@ -237,7 +238,8 @@ const Translator = struct {
         return out;
     }
 
-    /// `items` in order: empties gone, nested concatenations opened, adjacent literals joined.
+    /// `items` in order: empties gone, adjacent literals joined, and a concatenation opened: a
+    /// string of a class (`\q{...}`) where its characters are classes.
     fn concat(t: *Translator, items: []const Hir.Index) Error!Hir.Index {
         var flat: std.ArrayList(Hir.Index) = .empty;
         for (items) |kid| switch (t.nodes.items[@backingInt(kid)]) {
@@ -277,7 +279,7 @@ const Translator = struct {
         return t.add(.{ .concat = try t.slice(out.items) });
     }
 
-    fn visit(t: *Translator, index: Ast.Index, work: *std.ArrayList(Work), results: *std.ArrayList(Hir.Index)) Error!void {
+    fn visit(t: *Translator, index: Ast.Index, spliced: bool, work: *std.ArrayList(Work), results: *std.ArrayList(Hir.Index)) Error!void {
         const n = t.ast.node(index);
         switch (n.kind) {
             .empty => try results.append(t.arena, try t.add(.empty)),
@@ -303,9 +305,12 @@ const Translator = struct {
                 var value = try t.class(b, n.span);
                 try results.append(t.arena, try t.emit(&value, n.span));
             },
-            .repetition => |r| {
+            .repetition => |r| if (r.min == 1 and r.max == 1) {
+                // Its operand once is its operand.
+                try work.append(t.arena, .{ .visit = .{ .index = r.sub, .spliced = spliced } });
+            } else {
                 try work.append(t.arena, .{ .repetition = r });
-                try work.append(t.arena, .{ .visit = r.sub });
+                try work.append(t.arena, .{ .visit = .{ .index = r.sub } });
             },
             .group => |g| {
                 const saved = t.flags;
@@ -315,7 +320,7 @@ const Translator = struct {
                     .non_capturing => |f| t.flags.apply(f),
                 }
                 try work.append(t.arena, .{ .group = .{ .capture = capture, .saved = saved } });
-                try work.append(t.arena, .{ .visit = g.sub });
+                try work.append(t.arena, .{ .visit = .{ .index = g.sub, .spliced = spliced and capture == null } });
             },
             .flags => |f| {
                 t.flags.apply(f);
@@ -327,10 +332,13 @@ const Translator = struct {
                 var i = kids.len;
                 while (i > 0) {
                     i -= 1;
-                    try work.append(t.arena, .{ .visit = kids[i] });
+                    try work.append(t.arena, .{ .visit = .{ .index = kids[i] } });
                 }
             },
-            .concat => |s| try t.concatWork(t.ast.childrenOf(s), work),
+            .concat => |s| {
+                if (!spliced) try work.append(t.arena, .{ .concat = results.items.len });
+                try t.concatWork(t.ast.childrenOf(s), work);
+            },
             .lookaround => |l| {
                 // Numbered as met, which is preorder: a lookaround inside another comes after it.
                 const number = t.lookarounds;
@@ -339,7 +347,7 @@ const Translator = struct {
                     .ahead => .ahead,
                     .behind => .behind,
                 }, .negated = l.negated, .index = number } });
-                try work.append(t.arena, .{ .visit = l.sub });
+                try work.append(t.arena, .{ .visit = .{ .index = l.sub } });
             },
             .backreference => return t.unsupported(n.span, .unsupported_backreference),
         }
@@ -361,9 +369,8 @@ const Translator = struct {
                     continue;
                 }
             }
-            try items.append(t.arena, .{ .visit = kids[i] });
+            try items.append(t.arena, .{ .visit = .{ .index = kids[i], .spliced = true } });
         }
-        try work.append(t.arena, .{ .concat = @intCast(items.items.len) });
         var at = items.items.len;
         while (at > 0) {
             at -= 1;

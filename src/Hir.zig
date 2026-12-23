@@ -1,6 +1,7 @@
 //! A pattern with its sugar gone: flags applied, classes as sets, escapes resolved, adjacent
 //! literals joined. What the compiler reads, whichever dialect wrote it. Nodes live in one
-//! array and refer to each other by index, a parent after its children.
+//! array and refer to each other by index, a parent after its children. A node that holds a
+//! lookaround is the child of one node at most; one nothing refers to (what `{0}` was on) stays.
 
 const Hir = @This();
 
