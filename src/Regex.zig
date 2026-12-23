@@ -606,6 +606,9 @@ pub const Cache = struct {
     /// anchored search) quit or gave up, and the search went on as `core`.
     strategy_fell_back: bool = false,
     last_start: Start = .pikevm,
+    /// The bytes the last search under `Strategy.literal` gave the prefilter to read: the span,
+    /// or anchored the literal's length.
+    literal_window: usize = 0,
     /// Which engine wrote the last `find`'s or `captures`' slots, where one was asked.
     last_slots: Slots = .pikevm,
 
@@ -837,9 +840,12 @@ fn locate(re: *const Regex, c: *Cache, input: Input) Located {
         const p = &re.prefilter.?;
         c.last = .literal;
         c.last_start = .prefilter;
-        const at = p.find(input.haystack, input.span.start, input.span.end) orelse return .none;
-        if (input.anchored and at != input.span.start) return .none;
-        return .{ .span = .{ .start = at, .end = at + p.exactLen().? } };
+        const len = p.exactLen().?;
+        // Anchored, only the literal's own length is read: found in it, the literal is at its start.
+        const end = if (input.anchored) input.span.start + @min(len, input.span.end - input.span.start) else input.span.end;
+        c.literal_window = end - input.span.start;
+        const at = p.find(input.haystack, input.span.start, end) orelse return .none;
+        return .{ .span = .{ .start = at, .end = at + len } };
     }
     if (re.strategy == .reverse_suffix and !input.anchored) {
         if (re.reverseSuffix(c, input)) |found| {

@@ -102,6 +102,35 @@ test "every match in turn, anchored: each starts where the last ended, or the on
     }
 }
 
+test "an anchored search for a literal reads the literal's length, whatever follows" {
+    const haystack = try gpa.alloc(u8, 1 << 20);
+    defer gpa.free(haystack);
+    @memset(haystack, 'a');
+    @memcpy(haystack[haystack.len - 4 ..], "zzqx");
+    @memcpy(haystack[100..104], "zzqx");
+    // A literal of several bytes, and single bytes.
+    for ([_]struct { pattern: []const u8, len: usize }{ .{ .pattern = "zzqx", .len = 4 }, .{ .pattern = "z", .len = 1 } }) |case| {
+        errdefer std.debug.print("/{s}/\n", .{case.pattern});
+        var re = try compiled(case.pattern, .{});
+        defer re.deinit();
+        var cache = try re.cache(gpa);
+        defer cache.deinit();
+        try expect.equal(null, try re.find(&cache, haystack, .{ .anchored = .start }));
+        try expect.equal(.literal, cache.last);
+        try expect.equal(case.len, cache.literal_window);
+        try expect.equal(false, try re.isMatch(&cache, haystack, .{ .anchored = .start }));
+        try expect.equal(case.len, cache.literal_window);
+        // Where it is at the start, past it, and cut short by the span.
+        const at: Regex.Span = .{ .start = 100, .end = haystack.len };
+        try expect.equal(@as(?Regex.Span, .{ .start = 100, .end = 100 + case.len }), try re.find(&cache, haystack, .{ .span = at, .anchored = .start }));
+        try expect.equal(null, try re.find(&cache, haystack, .{ .span = .{ .start = 99, .end = haystack.len }, .anchored = .start }));
+        try expect.equal(null, try re.find(&cache, haystack, .{ .span = .{ .start = 100, .end = 99 + case.len }, .anchored = .start }));
+        // Unanchored, it goes on to the first.
+        try expect.equal(@as(?Regex.Span, .{ .start = 100, .end = 100 + case.len }), try re.find(&cache, haystack, .{}));
+        try expect.equal(haystack.len, cache.literal_window);
+    }
+}
+
 test "a class of surrogates alone compiles, and matches nothing" {
     for ([_]struct { pattern: []const u8, syntax: Syntax, want: ?Regex.Span }{
         .{ .pattern = "[\\uD800-\\uDBFF]", .syntax = ecma, .want = null },

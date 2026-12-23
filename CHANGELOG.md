@@ -48,6 +48,7 @@ follow [Semantic Versioning](https://semver.org/).
   around a range's `-`.
 - In an ECMAScript template, `$<name>` is the group that took part where several alternatives give one of that name
   (`(?<y>a)|(?<y>b)`).
+- An anchored search for a literal reads at most the literal's length, not on to where the literal is next.
 
 ## [0.1.1] - 2026-12-20
 
