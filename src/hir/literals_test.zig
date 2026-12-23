@@ -8,6 +8,7 @@ const Ast = @import("../syntax/Ast.zig");
 const Syntax = @import("../Syntax.zig");
 const Hir = @import("../Hir.zig");
 const translate_mod = @import("translate.zig");
+const suffix = @import("suffix.zig");
 const literals = @import("literals.zig");
 const Seq = literals.Seq;
 const Extractor = literals.Extractor;
@@ -309,4 +310,33 @@ test "extraction's work is linear in the pattern, whatever its shape" {
             return err;
         };
     }
+}
+
+// The proofs behind the reverse suffix strategy (suffix.zig), over a chain of repetitions.
+
+/// Whether `lit` may lead the search of `hir`, asked on a thread whose stack holds no frame per node.
+fn leadsOnSmallStack(a: std.mem.Allocator, hir: *const Hir, lit: []const u8) !bool {
+    const Ask = struct {
+        fn ask(arena: std.mem.Allocator, h: *const Hir, l: []const u8, answer: *std.mem.Allocator.Error!bool) void {
+            answer.* = suffix.leads(arena, h, l);
+        }
+    };
+    var out: std.mem.Allocator.Error!bool = error.OutOfMemory;
+    const thread = try std.Thread.spawn(.{ .stack_size = 512 * 1024 }, Ask.ask, .{ a, hir, lit, &out });
+    thread.join();
+    return out;
+}
+
+test "a suffix is proved over a chain of repetitions as long as the pattern, walked, not recursed" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const chain = try repeated(a, "+", 65_000);
+    // The chain before the literal, which it may read: no proof holds.
+    const before = try hirOf(a, try std.mem.concat(a, u8, &.{ "[a-z]", chain, "b" }), .{});
+    try expect.equal(false, try leadsOnSmallStack(a, &before, "b"));
+    // The literal under the chain: each repetition keeps the times left of it, and the class
+    // before them all is a separator.
+    const under = try hirOf(a, try std.mem.concat(a, u8, &.{ "[0-9]b", chain }), .{});
+    try expect.equal(true, try leadsOnSmallStack(a, &under, "b"));
 }

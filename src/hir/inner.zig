@@ -89,8 +89,8 @@ pub fn leads(arena: Allocator, hir: *const Hir, kids: []const Hir.Index, at: usi
     for (lits) |lit| if (lit.bytes.len == 0) return false;
     const p = try arena.alloc(suffix.Part, at);
     for (p, kids[0..at]) |*part, kid| part.* = .{ .node = kid };
-    if (lits.len == 1 and !suffix.containsAll(hir, p, lits[0].bytes)) return true;
-    if (suffix.fixedLength(hir, p)) return true;
+    if (lits.len == 1 and !try suffix.containsAll(arena, hir, p, lits[0].bytes)) return true;
+    if (try suffix.fixedLength(arena, hir, p)) return true;
     // One separator apart from every literal: apart from their bytes all together.
     var all: std.ArrayList(u8) = .empty;
     for (lits) |lit| try all.appendSlice(arena, lit.bytes);

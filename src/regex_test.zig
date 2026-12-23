@@ -984,6 +984,23 @@ test "the reverse suffix strategy leads only where the suffix's order is the mat
     try expect.equal(Regex.Span{ .start = 0, .end = 2003 }, (try re.find(&cache, digits, .{})).?);
 }
 
+test "a chain of repetitions as long as the pattern compiles, and is searched" {
+    var arena: std.heap.ArenaAllocator = .init(gpa);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const chain = try repeatText(a, "+", 65_000);
+    for ([_]struct { pattern: []const u8, haystack: []const u8, want: ?Regex.Span }{
+        .{ .pattern = try std.mem.concat(a, u8, &.{ "[a-z]", chain, "b" }), .haystack = "1xxb", .want = .{ .start = 1, .end = 4 } },
+        .{ .pattern = try std.mem.concat(a, u8, &.{ "[0-9]b", chain }), .haystack = "b1bb", .want = .{ .start = 1, .end = 4 } },
+    }) |case| {
+        var re = try compiled(case.pattern, .{});
+        defer re.deinit();
+        var cache = try re.cache(gpa);
+        defer cache.deinit();
+        try expect.equal(case.want, try re.find(&cache, case.haystack, .{}));
+    }
+}
+
 fn anySuffixed(_: void, case: *shakedown.Case) !void {
     const s = case.source;
     var state: std.heap.ArenaAllocator = .init(case.gpa);

@@ -1,5 +1,5 @@
 //! Parts of this file are translated from regex-automata 0.4.18 (the Rust regex project):
-//! `strip` and `stripNode` follow meta/reverse_suffix.rs (`strip_literal_suffix`,
+//! `strip` follows meta/reverse_suffix.rs (`strip_literal_suffix`,
 //! `strip_literal_suffix_at`, `strip_repetition_literal_suffix`), and the containment and
 //! separator checks (`containsAll`, `separated` and the helpers below them) follow
 //! meta/prefix.rs. Copyright (c) 2014 The Rust Project Developers, MIT OR Apache-2.0; the MIT
@@ -46,7 +46,13 @@
 //! that is not UTF-8 is never shown apart from a Unicode class. A part's reading is
 //! over-approximated (a byte past 0x7f may be read by any Unicode class), so a proof never
 //! rests on a byte a part might read after all.
+//!
+//! Nothing recurses on the pattern's shape: a chain of repetitions is as long as its pattern,
+//! whatever `Limits.nesting` says. Nodes are walked on explicit stacks or in the order they are
+//! stored, children first, and each at most once per question, so a proof's work is linear in the
+//! pattern times the suffix.
 const std = @import("std");
+const aegis = @import("aegis");
 const Allocator = std.mem.Allocator;
 const Hir = @import("../Hir.zig");
 
@@ -63,8 +69,8 @@ pub const Part = union(enum) {
 pub fn leads(arena: Allocator, hir: *const Hir, suffix: []const u8) Allocator.Error!bool {
     if (suffix.len == 0) return false;
     const q = try strip(arena, hir, suffix) orelse return false;
-    if (fixedLength(hir, q)) return true;
-    if (!containsAll(hir, q, suffix)) return true;
+    if (try fixedLength(arena, hir, q)) return true;
+    if (!try containsAll(arena, hir, q, suffix)) return true;
     return try separated(arena, hir, q, suffix);
 }
 
@@ -72,95 +78,120 @@ pub fn leads(arena: Allocator, hir: *const Hir, suffix: []const u8) Allocator.Er
 /// where the pattern does not end with the suffix as its plain bytes (an alternation, a class,
 /// an assertion or an optional repetition in the way).
 pub fn strip(arena: Allocator, hir: *const Hir, suffix: []const u8) Allocator.Error!?[]Part {
+    // Q's parts, last first, and what is left of each node the suffix's end was reached through.
     var reversed: std.ArrayList(Part) = .empty;
-    const left = try stripNode(arena, hir, hir.root, suffix, suffix.len, &reversed) orelse return null;
-    if (left != 0) return null;
+    var open: std.ArrayList(Rest) = .empty;
+    var left = suffix.len;
+    var at = hir.root;
+    while (left > 0) {
+        // Down to the literal the pattern so far ends with.
+        const bytes = while (true) switch (hir.node(at)) {
+            .literal => |whole| break whole,
+            .capture => |c| at = c.sub,
+            .concat => |slice| {
+                const kids = hir.childrenOf(slice);
+                try open.append(arena, .{ .before = kids[0 .. kids.len - 1] });
+                at = kids[kids.len - 1];
+            },
+            .repetition => |r| {
+                try open.append(arena, .{ .times = .{ .sub = r.sub, .min = r.min, .max = r.max } });
+                at = open.items[open.items.len - 1].step() orelse return null;
+            },
+            // An assertion or an empty string breaks adjacency; a class or an alternation has no
+            // one ending.
+            else => return null,
+        };
+        var taken: usize = 0;
+        while (taken < bytes.len and taken < left and bytes[bytes.len - 1 - taken] == suffix[left - 1 - taken]) taken += 1;
+        // Either the literal is taken whole, or the suffix is used up inside it.
+        if (taken == 0 or (taken < bytes.len and taken < left)) return null;
+        if (taken < bytes.len) try reversed.append(arena, .{ .bytes = bytes[0 .. bytes.len - taken] });
+        left -= taken;
+        if (left == 0) break;
+        // On to what comes before it, out of each node taken whole.
+        while (true) {
+            if (open.items.len == 0) return null;
+            const rest = &open.items[open.items.len - 1];
+            if (rest.* == .before and rest.before.len == 0) {
+                _ = open.pop();
+                continue;
+            }
+            at = rest.step() orelse return null;
+            break;
+        }
+    }
+    while (open.pop()) |rest| switch (rest) {
+        .before => |kids| {
+            var k = kids.len;
+            while (k > 0) {
+                k -= 1;
+                try reversed.append(arena, .{ .node = kids[k] });
+            }
+        },
+        .times => |t| if (t.max == null or t.max.? > 0) try reversed.append(arena, .{ .repeat = .{ .sub = t.sub, .min = t.min, .max = t.max } }),
+    };
     std.mem.reverse(Part, reversed.items);
     return reversed.items;
 }
 
-/// Takes `suffix[0..cursor]`'s tail off the end of node `index`, appending what is left of it
-/// to `out` last part first; returns how much of the suffix is still to take, which is short
-/// of `cursor` (the node gave some up) and nonzero only where the node gave up everything.
-fn stripNode(arena: Allocator, hir: *const Hir, index: Hir.Index, suffix: []const u8, cursor: usize, out: *std.ArrayList(Part)) Allocator.Error!?usize {
-    switch (hir.node(index)) {
-        .literal => |bytes| {
-            var taken: usize = 0;
-            while (taken < bytes.len and taken < cursor and bytes[bytes.len - 1 - taken] == suffix[cursor - 1 - taken]) taken += 1;
-            // Either the literal is taken whole, or the suffix is used up inside it.
-            if (taken == 0 or (taken < bytes.len and taken < cursor)) return null;
-            if (taken < bytes.len) try out.append(arena, .{ .bytes = bytes[0 .. bytes.len - taken] });
-            return cursor - taken;
-        },
-        .capture => |c| return stripNode(arena, hir, c.sub, suffix, cursor, out),
-        .concat => |slice| {
-            const kids = hir.childrenOf(slice);
-            var left = cursor;
-            var i = kids.len;
-            while (i > 0) {
-                i -= 1;
-                const after = try stripNode(arena, hir, kids[i], suffix, left, out) orelse return null;
-                // A part that gave up nothing (an assertion, an empty string) breaks adjacency.
-                if (after == left) return null;
-                left = after;
-                if (left == 0) {
-                    var k = i;
-                    while (k > 0) {
-                        k -= 1;
-                        try out.append(arena, .{ .node = kids[k] });
-                    }
-                    return 0;
-                }
-            }
-            return left;
-        },
-        .repetition => |r| {
-            var min = r.min;
-            var max = r.max;
-            var left = cursor;
-            while (left > 0) {
+/// What is left of a node whose end the suffix is being taken off.
+const Rest = union(enum) {
+    /// A concatenation's parts before the one being read.
+    before: []const Hir.Index,
+    /// A repetition's times before the one being read.
+    times: struct { sub: Hir.Index, min: u32, max: ?u32 },
+
+    /// The node the suffix goes on into, taken from what is left; null where nothing is sure to
+    /// come before.
+    fn step(rest: *Rest) ?Hir.Index {
+        switch (rest.*) {
+            .before => |*kids| {
+                if (kids.len == 0) return null;
+                const last = kids.*[kids.len - 1];
+                kids.* = kids.*[0 .. kids.len - 1];
+                return last;
+            },
+            .times => |*t| {
                 // A time that may not be there cannot be counted on to end with the suffix.
-                if (min == 0) return null;
-                const after = try stripNode(arena, hir, r.sub, suffix, left, out) orelse return null;
-                if (after == left) return null;
-                min -= 1;
-                if (max) |m| max = m - 1;
-                left = after;
-            }
-            if (max == null or max.? > 0) try out.append(arena, .{ .repeat = .{ .sub = r.sub, .min = min, .max = max } });
-            return 0;
-        },
-        else => return null,
+                if (t.min == 0) return null;
+                t.min -= 1;
+                if (t.max) |m| t.max = m - 1;
+                return t.sub;
+            },
+        }
     }
-}
+};
 
 const Len = struct { min: usize, max: ?usize };
 
-fn nodeLen(hir: *const Hir, index: Hir.Index) Len {
-    return switch (hir.node(index)) {
+/// What each node of `hir` may match in length, by its index: children come first, so one pass.
+fn lengths(arena: Allocator, hir: *const Hir) Allocator.Error![]const Len {
+    const out = try arena.alloc(Len, hir.nodes.len);
+    for (hir.nodes, out) |node, *len| len.* = switch (node) {
         .empty, .look, .lookaround => .{ .min = 0, .max = 0 },
         .literal => |bytes| .{ .min = bytes.len, .max = bytes.len },
         .byte_class => .{ .min = 1, .max = 1 },
         .unicode_class => |ranges| if (ranges.len == 0) .{ .min = 1, .max = 1 } else .{ .min = utf8Len(ranges[0][0]), .max = utf8Len(ranges[ranges.len - 1][1]) },
-        .capture => |c| nodeLen(hir, c.sub),
-        .repetition => |r| repeatLen(nodeLen(hir, r.sub), r.min, r.max),
+        .capture => |c| out[@backingInt(c.sub)],
+        .repetition => |r| repeatLen(out[@backingInt(r.sub)], r.min, r.max),
         .concat => |slice| blk: {
             var total: Len = .{ .min = 0, .max = 0 };
-            for (hir.childrenOf(slice)) |kid| total = add(total, nodeLen(hir, kid));
+            for (hir.childrenOf(slice)) |kid| total = add(total, out[@backingInt(kid)]);
             break :blk total;
         },
         .alternation => |slice| blk: {
             const kids = hir.childrenOf(slice);
             if (kids.len == 0) break :blk .{ .min = 0, .max = 0 };
-            var out = nodeLen(hir, kids[0]);
+            var any = out[@backingInt(kids[0])];
             for (kids[1..]) |kid| {
-                const l = nodeLen(hir, kid);
-                out.min = @min(out.min, l.min);
-                out.max = if (out.max != null and l.max != null) @max(out.max.?, l.max.?) else null;
+                const l = out[@backingInt(kid)];
+                any.min = @min(any.min, l.min);
+                any.max = if (any.max != null and l.max != null) @max(any.max.?, l.max.?) else null;
             }
-            break :blk out;
+            break :blk any;
         },
     };
+    return out;
 }
 
 fn utf8Len(cp: u21) usize {
@@ -178,53 +209,76 @@ fn repeatLen(sub: Len, min: u32, max: ?u32) Len {
     };
 }
 
-fn partLen(hir: *const Hir, part: Part) Len {
+fn partLen(lens: []const Len, part: Part) Len {
     return switch (part) {
-        .node => |n| nodeLen(hir, n),
+        .node => |n| lens[@backingInt(n)],
         .bytes => |b| .{ .min = b.len, .max = b.len },
-        .repeat => |r| repeatLen(nodeLen(hir, r.sub), r.min, r.max),
+        .repeat => |r| repeatLen(lens[@backingInt(r.sub)], r.min, r.max),
     };
 }
 
 /// Whether every match of Q has one length.
-pub fn fixedLength(hir: *const Hir, q: []const Part) bool {
+pub fn fixedLength(arena: Allocator, hir: *const Hir, q: []const Part) Allocator.Error!bool {
+    const lens = try lengths(arena, hir);
     var total: Len = .{ .min = 0, .max = 0 };
-    for (q) |part| total = add(total, partLen(hir, part));
+    for (q) |part| total = add(total, partLen(lens, part));
     return total.max != null and total.max.? == total.min;
 }
 
-/// Whether some part of Q may read each byte of `lit`: false proves no match of Q holds them all.
-pub fn containsAll(hir: *const Hir, q: []const Part, lit: []const u8) bool {
-    for (lit) |b| {
-        var read = false;
-        for (q) |part| read = read or partReads(hir, part, b);
-        if (!read) return false;
+/// The leaves under the nodes added, each given once however many of those nodes it is under.
+const Leaves = struct {
+    arena: Allocator,
+    hir: *const Hir,
+    stack: std.ArrayList(Hir.Index) = .empty,
+    seen: std.bit_set.Dynamic,
+
+    fn init(arena: Allocator, hir: *const Hir) Allocator.Error!Leaves {
+        return .{ .arena = arena, .hir = hir, .seen = try .initEmpty(arena, hir.nodes.len) };
     }
-    return true;
-}
 
-fn partReads(hir: *const Hir, part: Part, b: u8) bool {
-    return switch (part) {
-        .node => |n| nodeReads(hir, n, b),
-        .bytes => |bytes| std.mem.findScalar(u8, bytes, b) != null,
-        .repeat => |r| nodeReads(hir, r.sub, b),
+    fn add(l: *Leaves, index: Hir.Index) Allocator.Error!void {
+        if (l.seen.isSet(@backingInt(index))) return;
+        l.seen.set(@backingInt(index));
+        try l.stack.append(l.arena, index);
+    }
+
+    fn next(l: *Leaves) Allocator.Error!?Hir.Node {
+        while (l.stack.pop()) |index| switch (l.hir.node(index)) {
+            .capture => |c| try l.add(c.sub),
+            .repetition => |r| try l.add(r.sub),
+            .concat, .alternation => |slice| for (l.hir.childrenOf(slice)) |kid| try l.add(kid),
+            else => |leaf| return leaf,
+        };
+        return null;
+    }
+};
+
+/// Whether some part of Q may read each byte of `lit`: false proves no match of Q holds them all.
+pub fn containsAll(arena: Allocator, hir: *const Hir, q: []const Part, lit: []const u8) Allocator.Error!bool {
+    var wanted: std.bit_set.Static(256) = .empty;
+    for (lit) |b| wanted.set(b);
+    var leaves: Leaves = try .init(arena, hir);
+    for (q) |part| switch (part) {
+        .node => |n| try leaves.add(n),
+        .bytes => |bytes| for (bytes) |b| wanted.unset(b),
+        .repeat => |r| try leaves.add(r.sub),
     };
+    while (try leaves.next()) |leaf| {
+        var it = wanted.iterator(.{});
+        while (it.next()) |b| if (leafReads(leaf, @intCast(b))) wanted.unset(b);
+    }
+    return wanted.count() == 0;
 }
 
-/// Whether node `index` may read byte `b`: over-approximated, a byte past 0x7f by any Unicode
-/// class.
-fn nodeReads(hir: *const Hir, index: Hir.Index, b: u8) bool {
-    return switch (hir.node(index)) {
+/// Whether a leaf may read byte `b`: over-approximated, a byte past 0x7f by any Unicode class.
+fn leafReads(leaf: Hir.Node, b: u8) bool {
+    return switch (leaf) {
         .empty, .look => false,
         .lookaround => true,
         .literal => |bytes| std.mem.findScalar(u8, bytes, b) != null,
         .byte_class => |ranges| inRanges(u8, ranges, b),
         .unicode_class => |ranges| b >= 0x80 or inRanges(u21, ranges, b),
-        .capture => |c| nodeReads(hir, c.sub, b),
-        .repetition => |r| nodeReads(hir, r.sub, b),
-        .concat, .alternation => |slice| for (hir.childrenOf(slice)) |kid| {
-            if (nodeReads(hir, kid, b)) break true;
-        } else false,
+        .capture, .repetition, .concat, .alternation => aegis.assert.never("a leaf has no children"),
     };
 }
 
@@ -250,28 +304,30 @@ pub fn separated(arena: Allocator, hir: *const Hir, q: []const Part, lit: []cons
     };
     const ps = parts.items;
     if (ps.len < 2) return false;
+    const lens = try lengths(arena, hir);
     var first: ?usize = null;
     var last: usize = 0;
-    for (ps, 0..) |part, i| if (partLen(hir, part).max != 0) {
+    for (ps, 0..) |part, i| if (partLen(lens, part).max != 0) {
         if (first == null) first = i;
         last = i;
     };
     const f = first orelse return false;
-    return separatorAt(hir, ps, last, lit) or (f != last and separatorAt(hir, ps, f, lit));
+    return try separatorAt(arena, hir, ps, last, lit) or (f != last and try separatorAt(arena, hir, ps, f, lit));
 }
 
-fn separatorAt(hir: *const Hir, parts: []const Part, at: usize, lit: []const u8) bool {
+fn separatorAt(arena: Allocator, hir: *const Hir, parts: []const Part, at: usize, lit: []const u8) Allocator.Error!bool {
     const class = requiredClass(hir, parts[at]) orelse return false;
     if (!classApartFromLiteral(class, lit)) return false;
+    var leaves: Leaves = try .init(arena, hir);
     for (parts, 0..) |part, i| {
         if (i == at) continue;
-        const apart = switch (part) {
-            .node => |n| nodeApart(hir, n, class),
-            .bytes => |bytes| classApartFromLiteral(class, bytes),
-            .repeat => |r| nodeApart(hir, r.sub, class),
-        };
-        if (!apart) return false;
+        switch (part) {
+            .node => |n| try leaves.add(n),
+            .bytes => |bytes| if (!classApartFromLiteral(class, bytes)) return false,
+            .repeat => |r| try leaves.add(r.sub),
+        }
     }
+    while (try leaves.next()) |leaf| if (!leafApart(leaf, class)) return false;
     return true;
 }
 
@@ -304,19 +360,15 @@ fn classOf(hir: *const Hir, index: Hir.Index) ?Class {
     };
 }
 
-/// Whether node `index` reads no character of `class`.
-fn nodeApart(hir: *const Hir, index: Hir.Index, class: Class) bool {
-    return switch (hir.node(index)) {
+/// Whether a leaf reads no character of `class`.
+fn leafApart(leaf: Hir.Node, class: Class) bool {
+    return switch (leaf) {
         .empty, .look => true,
         .lookaround => false,
         .literal => |bytes| classApartFromLiteral(class, bytes),
         .unicode_class => |r| classesApart(class, .{ .unicode = r }),
         .byte_class => |r| classesApart(class, .{ .bytes = r }),
-        .capture => |c| nodeApart(hir, c.sub, class),
-        .repetition => |r| nodeApart(hir, r.sub, class),
-        .concat, .alternation => |slice| for (hir.childrenOf(slice)) |kid| {
-            if (!nodeApart(hir, kid, class)) break false;
-        } else true,
+        .capture, .repetition, .concat, .alternation => aegis.assert.never("a leaf has no children"),
     };
 }
 
