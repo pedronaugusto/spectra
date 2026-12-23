@@ -52,6 +52,8 @@ follow [Semantic Versioning](https://semver.org/).
 - A pattern that matches empty inside code points (`\B` under ECMAScript over text past ASCII) is searched in time
   linear in the haystack: such a match is passed over within the scan.
 - `isMatch` finds a match begun before an empty one inside a code point (`\u00e9a|\B` over `a\u00e9a`), as `find` does.
+- In a Rust template, a group's number is decimal digits, after a `+` or not, as Rust's `usize` reads one: `$0_1` and
+  `${-0}` name a group, and give nothing where there is none.
 - A pattern anchored at the start (`^[a-z]+@x`) is searched from there alone, never by a scan for its inner literal.
 
 ## [0.1.1] - 2026-12-20

@@ -41,6 +41,12 @@ test "Rust's templates: $n, $name, ${...}, $$, and what names nothing" {
     try expectReplaced("", "(?P<y>\\d{4})-(?P<m>\\d{2})", .{}, "2026-11", t("$mx"), null);
     // The longest name: `$1a` is the group named "1a", not group 1.
     try expectReplaced("", "(a)", .{}, "a", t("$1a"), null);
+    // A number is digits, or a `+` and digits: anything else names a group, and there is none.
+    try expectReplaced("", "(a)", .{}, "a", t("$0_1"), null);
+    try expectReplaced("", "(a)", .{}, "a", t("$1_"), null);
+    try expectReplaced("", "(a)", .{}, "a", t("${-0}"), null);
+    try expectReplaced("", "(a)", .{}, "a", t("${+}"), null);
+    try expectReplaced("a a", "(a)", .{}, "a", t("${01} ${+1}"), null);
     try expectReplaced("$ $", "a", .{}, "a", t("$ $$"), null);
     try expectReplaced("", "(a)", .{}, "a", t("$9"), null);
     try expectReplaced("${", "a", .{}, "a", t("${"), null);

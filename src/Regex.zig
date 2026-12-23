@@ -1384,10 +1384,18 @@ fn expandRust(re: *const Regex, writer: *std.Io.Writer, template: []const u8, at
         try writer.writeByte('$');
         return at + 1;
     }
-    if (std.fmt.parseInt(usize, name, 10)) |index| {
+    if (groupNumber(name)) |index| {
         try writeGroup(writer, haystack, groups, index);
-    } else |_| if (re.captureIndex(name)) |index| try writeGroup(writer, haystack, groups, index);
+    } else if (re.captureIndex(name)) |index| try writeGroup(writer, haystack, groups, index);
     return after;
+}
+
+/// The number `name` is where it is one as Rust's `usize` reads it: decimal digits alone, or after
+/// a `+`.
+fn groupNumber(name: []const u8) ?usize {
+    const digits = if (std.mem.startsWith(u8, name, "+")) name[1..] else name;
+    for (digits) |b| if (!std.ascii.isDigit(b)) return null;
+    return std.fmt.parseInt(usize, digits, 10) catch null;
 }
 
 /// ECMA-262's GetSubstitution for the reference at `template[at]` (a `$`).
