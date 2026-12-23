@@ -133,6 +133,7 @@ fn assign(rows: []Row, layout: Layout) u32 {
 /// is charged to `Limits.nfa` on its own, as a pattern is.
 pub fn plan(gpa: Allocator, hir: *const Hir, options: PlanOptions, diagnostics: ?*Diagnostics) compile_mod.Error!Plan {
     const rows = try gpa.alloc(Row, hir.lookarounds);
+    errdefer gpa.free(rows);
     // Each lookaround's parent: the nearest lookaround around it, found by walking down from
     // each body (children come before parents in the nodes, so a pass from the end finds every
     // parent before its children).
@@ -159,14 +160,14 @@ pub fn plan(gpa: Allocator, hir: *const Hir, options: PlanOptions, diagnostics: 
             else => {},
         }
     }
-    var made: usize = 0;
-    errdefer {
-        for (rows[0..made]) |*r| r.nfa.deinit(gpa);
-        gpa.free(rows);
-    }
-    // Rows are kept by number; the nodes come in any order, each number once.
+    // Rows are kept by number; the nodes come in any order, each number once: an inner lookaround
+    // comes before the ones around it, whose numbers are lower. `seen` says which rows are made.
     var seen = try std.bit_set.Dynamic.initEmpty(gpa, hir.lookarounds);
     defer seen.deinit(gpa);
+    errdefer {
+        var made = seen.iterator(.{});
+        while (made.next()) |row| rows[row].nfa.deinit(gpa);
+    }
     for (hir.nodes) |node| switch (node) {
         .lookaround => |la| {
             aegis.assert.invariant(la.index < hir.lookarounds and !seen.isSet(la.index), "each lookaround has a number of its own");
@@ -187,11 +188,10 @@ pub fn plan(gpa: Allocator, hir: *const Hir, options: PlanOptions, diagnostics: 
             }, diagnostics);
             rows[la.index] = .{ .scan = scan, .nfa = nfa, .parent = parents[la.index], .slot = null };
             seen.set(la.index);
-            made += 1;
         },
         else => {},
     };
-    aegis.assert.invariant(made == hir.lookarounds, "every lookaround has a row");
+    aegis.assert.invariant(seen.count() == hir.lookarounds, "every lookaround has a row");
     return .{ .rows = rows, .stored = assign(rows, options.layout) };
 }
 

@@ -60,6 +60,20 @@ test "lookahead and lookbehind, positive and negative, nested, through every sea
     try expect.equal(null, try it.next());
 }
 
+fn compileAndFree(a: std.mem.Allocator, pattern: []const u8) !void {
+    var re = try Regex.compile(a, pattern, .{ .syntax = ecma });
+    re.deinit();
+}
+
+test "a refusal or a failed allocation among nested lookarounds frees what was made" {
+    // The inner lookaround's row is made first, under the higher number.
+    try expect.failure(error.TooLarge, Regex.compile(gpa, "(?=(?=a)(?:a{999}){999})", .{ .syntax = ecma }));
+    try expect.failure(error.TooLarge, Regex.compile(gpa, "(?<=(?<!b)(?:a{999}){999}(?=(c)))", .{ .syntax = ecma }));
+    for ([_][]const u8{ "(?=a(?=b)c)", "(?=(a)(?<=a))b(?<!(?=c)d)" }) |pattern| {
+        try testing.checkAllAllocationFailures(gpa, compileAndFree, .{pattern});
+    }
+}
+
 test "zod's email pattern: every lookahead streams, so is-match stores nothing" {
     const zod = "^(?!\\.)(?!.*\\.\\.)([A-Za-z0-9_'+\\-\\.]*)[A-Za-z0-9_+-]@([A-Za-z0-9][A-Za-z0-9\\-]*\\.)+[A-Za-z]{2,}$";
     var re = try Regex.compile(gpa, zod, .{ .syntax = .{ .dialect = .ecmascript } });

@@ -34,6 +34,8 @@ follow [Semantic Versioning](https://semver.org/).
   the reverse suffix and reverse inner strategies walk it without recursing.
 - A class of surrogates alone (`[\uD800-\uDBFF]` under `u`, `\p{Surrogate}`, Rust's `\p{Cs}`) compiles to a class
   that never matches, reversed as well as forward.
+- `Regex.compile` of nested lookarounds that ends in an error, a refusal or a failed allocation, frees every row's
+  automaton made before it, and only those.
 
 ## [0.1.1] - 2026-12-20
 
