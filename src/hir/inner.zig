@@ -61,7 +61,7 @@ pub fn topConcat(hir: *const Hir) ?[]const Hir.Index {
     };
 }
 
-/// The pattern rooted at node `index` instead: the same nodes, another root.
+/// The pattern rooted at node `index` instead: the same nodes and properties, another root.
 pub fn rootedAt(hir: *const Hir, index: Hir.Index) Hir {
     var view = hir.*;
     view.root = index;
@@ -79,7 +79,10 @@ pub fn prefix(arena: Allocator, hir: *const Hir, kids: []const Hir.Index, at: us
     @memcpy(children[0..hir.children.len], hir.children);
     @memcpy(children[hir.children.len..], kids[0..at]);
     nodes[hir.nodes.len] = .{ .concat = .{ .start = @intCast(hir.children.len), .len = @intCast(at) } };
-    return .{ .nodes = nodes, .children = children, .root = @fromBackingInt(@intCast(hir.nodes.len)), .captures = hir.captures };
+    const properties = try arena.alloc(Hir.Property, nodes.len);
+    @memcpy(properties[0..hir.nodes.len], hir.properties);
+    properties[hir.nodes.len] = Hir.propertyOf(nodes[hir.nodes.len], children, hir.properties);
+    return .{ .nodes = nodes, .children = children, .properties = properties, .root = @fromBackingInt(@intCast(hir.nodes.len)), .captures = hir.captures };
 }
 
 /// Whether, split before child `at` with X's matches starting with `lits`, the first

@@ -62,6 +62,8 @@ follow [Semantic Versioning](https://semver.org/).
   `${-0}` name a group, and give nothing where there is none.
 - A set's lazy DFA orders the patterns that match at one place by a sort: building a transition no longer costs the
   square of how many there are.
+- Compiling a pattern of many lookarounds no longer reads the whole pattern for each of them: what each part can match
+  is worked out once, and the automaton of a lookaround's groups holds none of the pattern's names.
 - A pattern anchored at the start (`^[a-z]+@x`) is searched from there alone, never by a scan for its inner literal.
 
 ## [0.1.1] - 2026-12-20

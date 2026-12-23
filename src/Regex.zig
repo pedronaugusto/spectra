@@ -184,7 +184,7 @@ pub fn compile(gpa: Allocator, pattern: []const u8, options: Options) CompileErr
     ast.* = try parse_mod.parse(a, pattern, .{ .syntax = options.syntax, .limits = options.limits, .diagnostics = options.diagnostics });
     const hir = try translate_mod.translate(a, ast, options.syntax, options.limits, options.diagnostics);
     const whole = ast.node(ast.root).span;
-    if (hir.lookarounds > 0) return compileLookaround(gpa, a, &hir, options, whole);
+    if (hir.lookarounds > 0) return compileLookaround(gpa, &hir, options, whole);
     const nfa = try compile_mod.compile(gpa, &hir, .{
         .limits = options.limits,
         .utf8 = options.syntax.utf8,
@@ -232,9 +232,9 @@ pub fn compile(gpa: Allocator, pattern: []const u8, options: Options) CompileErr
 /// oracle's plans, and each positive lookaround's body with its groups (`Look`). Every automaton
 /// it keeps, and their tables, are charged to `Limits.nfa` together: a pattern makes several for
 /// each lookaround.
-fn compileLookaround(gpa: Allocator, arena: Allocator, hir: *const Hir, options: Options, whole: Ast.Span) CompileError!Regex {
+fn compileLookaround(gpa: Allocator, hir: *const Hir, options: Options, whole: Ast.Span) CompileError!Regex {
     var charged: Charged = .{ .child = gpa, .left = options.limits.nfa.raw() };
-    return lookaroundWithin(&charged, arena, hir, options, whole) catch |err| {
+    return lookaroundWithin(&charged, hir, options, whole) catch |err| {
         if (err != error.OutOfMemory or !charged.over) return err;
         if (options.diagnostics) |d| d.* = .{ .span = whole, .reason = .nfa_too_large };
         return error.TooLarge;
@@ -243,7 +243,7 @@ fn compileLookaround(gpa: Allocator, arena: Allocator, hir: *const Hir, options:
 
 /// `compileLookaround`, out of memory with `charged.over` where a table passes the charge. What it
 /// allocates is of `charged.child`'s memory, which frees it.
-fn lookaroundWithin(charged: *Charged, arena: Allocator, hir: *const Hir, options: Options, whole: Ast.Span) CompileError!Regex {
+fn lookaroundWithin(charged: *Charged, hir: *const Hir, options: Options, whole: Ast.Span) CompileError!Regex {
     const gpa = charged.child;
     const a = charged.allocator();
     const ecma = options.syntax.dialect == .ecmascript;
@@ -256,7 +256,7 @@ fn lookaroundWithin(charged: *Charged, arena: Allocator, hir: *const Hir, option
     errdefer search.deinit(gpa);
     var stream = try search.view(a, .{ .main = .forward, .store_nested = true });
     errdefer stream.deinit(gpa);
-    const bodies = try bodiesOf(charged, arena, hir, options, whole);
+    const bodies = try bodiesOf(charged, hir, options, whole);
     errdefer {
         for (bodies) |*b| if (b.*) |*body| body.nfa.deinit(gpa);
         gpa.free(bodies);
@@ -331,7 +331,7 @@ fn scannerDfa(combined: *const lazy.Combined, capacity: usize, scan: oracle.Scan
 
 /// Each positive lookaround holding groups, by number: its body's automaton with its groups,
 /// read its way, and the slots its groups take (`Look.Body`).
-fn bodiesOf(charged: *Charged, arena: Allocator, hir: *const Hir, options: Options, whole: Ast.Span) CompileError![]?Look.Body {
+fn bodiesOf(charged: *Charged, hir: *const Hir, options: Options, whole: Ast.Span) CompileError![]?Look.Body {
     const gpa = charged.child;
     const bodies = try charged.allocator().alloc(?Look.Body, hir.lookarounds);
     @memset(bodies, null);
@@ -339,11 +339,10 @@ fn bodiesOf(charged: *Charged, arena: Allocator, hir: *const Hir, options: Optio
         for (bodies) |*b| if (b.*) |*body| body.nfa.deinit(gpa);
         gpa.free(bodies);
     }
-    const groups = try groupsUnder(arena, hir);
     for (hir.nodes) |node| switch (node) {
         .lookaround => |la| {
             if (la.negated) continue;
-            const range = groups[@backingInt(la.sub)] orelse continue;
+            const range = hir.property(la.sub).groups orelse continue;
             var body = hir.*;
             body.root = la.sub;
             const scan: oracle.Scan = if (la.kind == .ahead) .forward else .backward;
@@ -361,31 +360,6 @@ fn bodiesOf(charged: *Charged, arena: Allocator, hir: *const Hir, options: Optio
         else => {},
     };
     return bodies;
-}
-
-/// The lowest and highest group under each node: nodes come children first, so one pass up.
-fn groupsUnder(arena: Allocator, hir: *const Hir) Allocator.Error![]?[2]u32 {
-    const out = try arena.alloc(?[2]u32, hir.nodes.len);
-    for (hir.nodes, out) |node, *o| {
-        o.* = switch (node) {
-            .capture => |cap| join(out[@backingInt(cap.sub)], .{ cap.index, cap.index }),
-            .repetition => |r| out[@backingInt(r.sub)],
-            .lookaround => |la| out[@backingInt(la.sub)],
-            .concat, .alternation => |slice| blk: {
-                var acc: ?[2]u32 = null;
-                for (hir.childrenOf(slice)) |child| acc = join(acc, out[@backingInt(child)]);
-                break :blk acc;
-            },
-            else => null,
-        };
-    }
-    return out;
-}
-
-fn join(a: ?[2]u32, b: ?[2]u32) ?[2]u32 {
-    const x = a orelse return b;
-    const y = b orelse return a;
-    return .{ @min(x[0], y[0]), @max(x[1], y[1]) };
 }
 
 /// The split of `hir`'s top concatenation P·X at the first child after the first whose

@@ -47,7 +47,9 @@ shakedown, strand and preflight are dev dependencies, outside a consumer's closu
 2. **Translate** (`hir/translate.zig`) to the HIR. Classes become sorted ranges of code points (or
    of bytes, with `utf8 = false`), case-insensitivity becomes closure under the dialect's case
    rule, and Unicode properties become their ranges, all from xenoglyph. Class set operations
-   happen here, in time linear in the ranges.
+   happen here, in time linear in the ranges. What each node can match (whether empty, where it is
+   anchored, which groups it holds: `Hir.Property`) is worked out here, once per pattern, and every
+   automaton compiled from the pattern reads it.
 3. **Extract literals** (`hir/literals.zig`, regex-syntax's extractor): the literals every match
    starts with and ends with, and the prefixes of each part of the top concatenation. The
    prefilters and the literal strategies read them. What one compile extracts is charged to

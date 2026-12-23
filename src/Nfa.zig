@@ -30,7 +30,8 @@ start_anchored: StateId,
 start_unanchored: StateId,
 /// Capture groups, the whole match (group 0) among them. Group `g` writes slots `2g` and `2g+1`.
 groups: u32,
-/// Each group's name, by its number.
+/// Each group's name, by its number: of the automaton whose groups a caller sees, the pattern's own.
+/// None where the groups are only the whole match, or are a lookaround's body's.
 names: []const ?[]const u8,
 /// The bytes the names hold.
 name_bytes: []const u8,

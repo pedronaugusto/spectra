@@ -6,6 +6,7 @@ const parse_mod = @import("../syntax/parse.zig");
 const Syntax = @import("../Syntax.zig");
 const Hir = @import("../Hir.zig");
 const translate_mod = @import("translate.zig");
+const inner_mod = @import("inner.zig");
 const xenoglyph = @import("xenoglyph");
 const Limits = @import("../Limits.zig");
 const testing = std.testing;
@@ -404,6 +405,33 @@ fn anyTranslation(_: void, case: *shakedown.Case) !void {
 
 test "fuzz: any pattern that parses translates or is refused by name" {
     try shakedown.check(testing.allocator, {}, anyTranslation, .{ .cases = 5000, .seed = 0x41b5 });
+}
+
+test "each node's property says what it can match, whichever node a pattern begins at" {
+    var s: State = .{};
+    defer s.deinit();
+    const a = s.arena();
+    const Case = struct { pattern: []const u8, syntax: Syntax = .{}, want: Hir.Property };
+    for ([_]Case{
+        .{ .pattern = "", .want = .{ .empty_ok = true, .only_empty = true } },
+        .{ .pattern = "\\A(a)|\\Ab(c)", .want = .{ .empty_ok = false, .only_empty = false, .anchored = true, .groups = .{ 1, 2 } } },
+        .{ .pattern = "\\A(a)|b", .want = .{ .empty_ok = false, .only_empty = false, .groups = .{ 1, 1 } } },
+        .{ .pattern = "(?:a(b)*)?\\z", .want = .{ .empty_ok = true, .only_empty = false, .end_anchored = true, .groups = .{ 1, 1 } } },
+        .{ .pattern = "(?:\\b|$)+", .want = .{ .empty_ok = true, .only_empty = true } },
+        // A lookaround reads nothing of the match, and its groups are its body's.
+        .{ .pattern = "(?=(a)(b))", .syntax = ecma, .want = .{ .empty_ok = true, .only_empty = true, .groups = .{ 1, 2 } } },
+    }) |case| {
+        errdefer std.debug.print("/{s}/\n", .{case.pattern});
+        const hir = try hirOf(a, case.pattern, case.syntax, null);
+        try expect.equal(hir.nodes.len, hir.properties.len);
+        try expect.equal(case.want, hir.property(hir.root));
+    }
+    // A concatenation's first parts, as a pattern of their own.
+    const hir = try hirOf(a, "\\A(a)[bc](d)", .{}, null);
+    const kids = inner_mod.topConcat(&hir).?;
+    const prefix = try inner_mod.prefix(a, &hir, kids, 3);
+    try expect.equal(prefix.nodes.len, prefix.properties.len);
+    try expect.equal(Hir.Property{ .empty_ok = false, .only_empty = false, .anchored = true, .groups = .{ 1, 1 } }, prefix.property(prefix.root));
 }
 
 /// The HIR's own bytes: its nodes, its children, and what its literals and classes hold.

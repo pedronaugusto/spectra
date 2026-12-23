@@ -12,9 +12,11 @@
 //! Every state, transition and alternative is charged to `Limits.nfa` before it is allocated,
 //! the copies a repetition makes among them, so neither the memory nor the work outgrows what
 //! the limit implies: past it the pattern is refused (`TooLarge`, `nfa_too_large`). What the
-//! pattern's own shape needs (a stack, a property per node) is linear in the HIR. The automaton
-//! is charged apart from the sets translation made; both are bounded by the same limit. The automata
-//! of a pattern with lookaround share one charge (`compileWithin`).
+//! pattern's own shape needs (a stack) is linear in the HIR. The automaton is charged apart from the
+//! sets translation made; both are bounded by the same limit. The automata of a pattern with
+//! lookaround share one charge (`compileWithin`), and each costs what its own part of the pattern
+//! does: what a node can match is worked out once, in the HIR, and only the nodes under its root
+//! are walked.
 //!
 //! In ECMAScript (`Options.ecma`) a repetition means what ECMA-262's RepeatMatcher says, chosen
 //! in one place (`Repeats`): each iteration of a quantified atom that holds groups starts by
@@ -93,6 +95,7 @@ pub fn compileCounted(gpa: Allocator, hir: *const Hir, options: Options, diagnos
     const limit = options.limits.nfa;
     var charged: Charged = .{ .child = scratch.allocator(), .left = limit.raw() };
     defer spent.* = (limit.sub(.fromRaw(charged.left)) catch aegis.assert.never("the charge takes no more than the limit")).raw();
+    if (hir.lookarounds > 0 and !options.lookaround) return refuse(diagnostics, options.span, .unsupported_lookaround, error.Unsupported);
     // Reversed, only the strings count: Rust's repetitions match the same ones (the file's doc).
     const reverse = options.reverse or options.backward;
     const priority = !options.reverse or options.backward;
@@ -103,7 +106,6 @@ pub fn compileCounted(gpa: Allocator, hir: *const Hir, options: Options, diagnos
         .repeats = .{ .ecma = options.ecma and priority and !options.strings },
         .reverse = reverse,
         .captures = priority and !options.strings,
-        .lookaround = options.lookaround,
         .reverse_unanchored = options.reverse_unanchored,
         .backward = options.backward,
         .body = options.body or reverse,
@@ -114,9 +116,9 @@ pub fn compileCounted(gpa: Allocator, hir: *const Hir, options: Options, diagnos
         else
             return error.OutOfMemory,
         error.TooLarge => return refuse(diagnostics, options.span, .nfa_too_large, error.TooLarge),
-        error.Unsupported => return refuse(diagnostics, options.span, .unsupported_lookaround, error.Unsupported),
     };
-    return c.b.finish(gpa, c.scratch, starts, if (c.captures) hir else null, options.utf8, 1);
+    const groups: Groups = if (!c.captures) .whole else if (c.body) .{ .numbered = hir.captures + 1 } else .{ .named = hir };
+    return c.b.finish(gpa, c.scratch, starts, groups, options.utf8, 1);
 }
 
 /// `compile`, charged to `charged`, which the automata of one pattern share: `TooLarge` past what
@@ -135,6 +137,7 @@ pub fn compileWithin(charged: *Charged, hir: *const Hir, options: Options, diagn
 /// set as a whole (`options.span`).
 pub fn compileSet(gpa: Allocator, hirs: []const Hir, options: Options, diagnostics: ?*Diagnostics) Error!Nfa {
     aegis.assert.invariant(!options.reverse, "a set's automaton reads forward");
+    for (hirs) |*hir| if (hir.lookarounds > 0) return refuse(diagnostics, options.span, .unsupported_lookaround, error.Unsupported);
     var scratch: std.heap.ArenaAllocator = .init(gpa);
     defer scratch.deinit();
     var charged: Charged = .{ .child = scratch.allocator(), .left = options.limits.nfa.raw() };
@@ -145,9 +148,8 @@ pub fn compileSet(gpa: Allocator, hirs: []const Hir, options: Options, diagnosti
         else
             return error.OutOfMemory,
         error.TooLarge => return refuse(diagnostics, options.span, .nfa_too_large, error.TooLarge),
-        error.Unsupported => return refuse(diagnostics, options.span, .unsupported_lookaround, error.Unsupported),
     };
-    return b.finish(gpa, scratch.allocator(), starts, null, options.utf8, @intCast(hirs.len));
+    return b.finish(gpa, scratch.allocator(), starts, .whole, options.utf8, @intCast(hirs.len));
 }
 
 fn runSet(scratch: Allocator, b: *Builder, hirs: []const Hir, ecma: bool) BuildError!Starts {
@@ -159,9 +161,8 @@ fn runSet(scratch: Allocator, b: *Builder, hirs: []const Hir, ecma: bool) BuildE
     for (hirs, heads, 0..) |*hir, *head, i| {
         var c: Compiler = .{ .scratch = scratch, .b = b.*, .hir = hir, .repeats = .{ .ecma = ecma }, .reverse = false, .captures = false };
         defer b.* = c.b;
-        try c.properties();
         head.* = try c.pattern(@intCast(i));
-        const root = c.props[@backingInt(hir.root)];
+        const root = hir.property(hir.root);
         empty_ok = empty_ok or root.empty_ok;
         end_anchored = end_anchored and root.end_anchored;
         anchored = anchored and root.anchored;
@@ -180,7 +181,7 @@ fn refuse(diagnostics: ?*Diagnostics, span: Ast.Span, reason: Reason, err: Error
     return err;
 }
 
-const BuildError = error{ OutOfMemory, TooLarge, Unsupported };
+const BuildError = error{ OutOfMemory, TooLarge };
 
 /// No state yet: a fragment's end before its parent joins it to what follows.
 const unset = std.math.maxInt(u32);
@@ -245,26 +246,6 @@ const Repeats = struct {
     }
 };
 
-/// What a node can match, read once per node, children first.
-const Prop = struct {
-    /// It can match the empty string.
-    empty_ok: bool,
-    /// It matches nothing but the empty string.
-    only_empty: bool,
-    /// Every match begins at the haystack's start.
-    anchored: bool,
-    /// Every match ends at the haystack's end.
-    end_anchored: bool = false,
-    /// The lowest and highest group it holds: a node's groups are numbered in a run.
-    groups: ?[2]u32 = null,
-};
-
-fn joinGroups(a: ?[2]u32, b: ?[2]u32) ?[2]u32 {
-    const x = a orelse return b;
-    const y = b orelse return a;
-    return .{ @min(x[0], y[0]), @max(x[1], y[1]) };
-}
-
 const Frame = struct {
     node: Hir.Index,
     /// The first state of this node's fragment: what a repetition copies starts here.
@@ -304,15 +285,12 @@ const Compiler = struct {
     /// Whether groups past the whole match are compiled: not reversed, nor in a set, nor for
     /// strings alone.
     captures: bool,
-    /// Whether a lookaround becomes a `check` state; else it is refused.
-    lookaround: bool = false,
     /// Reversed, whether a lazy `.*?` comes before the reversed pattern.
     reverse_unanchored: bool = false,
     /// ECMA-262's backward direction: a group's start slot written where its reading ends.
     backward: bool = false,
     /// No group 0: the pattern alone, ending in its match.
     body: bool = false,
-    props: []Prop = &.{},
     frames: std.ArrayList(Frame) = .empty,
     utf8_nodes: [5]Utf8Node = @splat(.{}),
     utf8_depth: usize = 0,
@@ -323,18 +301,16 @@ const Compiler = struct {
     heads: std.ArrayList(u32) = .empty,
 
     fn run(c: *Compiler) BuildError!Starts {
-        try c.properties();
+        const root = c.hir.property(c.hir.root);
         if (c.body) {
             // Anchored where its run starts: a match's end reversed, or a lookaround's position.
             const body = try c.walk(c.hir.root);
             const m = try c.b.add(.{ .match = 0 });
             c.b.patch(body.end, m);
-            const root = c.props[@backingInt(c.hir.root)];
             const unanchored = if (c.reverse_unanchored) try c.b.unanchored(body.start) else body.start;
             return .{ .anchored = body.start, .unanchored = unanchored, .empty_ok = root.empty_ok, .end_anchored = root.end_anchored };
         }
         const s0 = try c.pattern(0);
-        const root = c.props[@backingInt(c.hir.root)];
         if (root.anchored) return .{ .anchored = s0, .unanchored = s0, .empty_ok = root.empty_ok, .end_anchored = root.end_anchored };
         return .{ .anchored = s0, .unanchored = try c.b.unanchored(s0), .empty_ok = root.empty_ok, .end_anchored = root.end_anchored };
     }
@@ -350,63 +326,6 @@ const Compiler = struct {
         c.b.patch(body.end, e0);
         c.b.patch(e0, m);
         return s0;
-    }
-
-    fn properties(c: *Compiler) BuildError!void {
-        const nodes = c.hir.nodes;
-        c.props = try c.scratch.alloc(Prop, nodes.len);
-        for (nodes, 0..) |node, i| {
-            c.props[i] = switch (node) {
-                .empty => .{ .empty_ok = true, .only_empty = true, .anchored = false },
-                .literal, .unicode_class, .byte_class => .{ .empty_ok = false, .only_empty = false, .anchored = false },
-                .look => |l| .{ .empty_ok = true, .only_empty = true, .anchored = l == .start_text, .end_anchored = l == .end_text },
-                .repetition => |r| blk: {
-                    const sub = c.prop(r.sub, i);
-                    break :blk .{ .empty_ok = r.min == 0 or sub.empty_ok, .only_empty = sub.only_empty or r.max == 0, .anchored = r.min > 0 and sub.anchored, .end_anchored = r.min > 0 and sub.end_anchored, .groups = sub.groups };
-                },
-                .capture => |cap| blk: {
-                    var p = c.prop(cap.sub, i);
-                    p.groups = joinGroups(p.groups, .{ cap.index, cap.index });
-                    break :blk p;
-                },
-                .concat => |slice| blk: {
-                    var p: Prop = .{ .empty_ok = true, .only_empty = true, .anchored = false };
-                    const children = c.hir.childrenOf(slice);
-                    for (children, 0..) |child, k| {
-                        const sub = c.prop(child, i);
-                        p.empty_ok = p.empty_ok and sub.empty_ok;
-                        p.only_empty = p.only_empty and sub.only_empty;
-                        p.groups = joinGroups(p.groups, sub.groups);
-                        if (k == 0) p.anchored = sub.anchored;
-                        if (k == children.len - 1) p.end_anchored = sub.end_anchored;
-                    }
-                    break :blk p;
-                },
-                .alternation => |slice| blk: {
-                    var p: Prop = .{ .empty_ok = false, .only_empty = true, .anchored = slice.len > 0, .end_anchored = slice.len > 0 };
-                    for (c.hir.childrenOf(slice)) |child| {
-                        const sub = c.prop(child, i);
-                        p.empty_ok = p.empty_ok or sub.empty_ok;
-                        p.only_empty = p.only_empty and sub.only_empty;
-                        p.groups = joinGroups(p.groups, sub.groups);
-                        p.anchored = p.anchored and sub.anchored;
-                        p.end_anchored = p.end_anchored and sub.end_anchored;
-                    }
-                    break :blk p;
-                },
-                // Zero-width, reading nothing of the match; its groups are its body's, which an
-                // enclosing quantifier clears with the rest.
-                .lookaround => |la| blk: {
-                    if (!c.lookaround) return error.Unsupported;
-                    break :blk .{ .empty_ok = true, .only_empty = true, .anchored = false, .groups = c.prop(la.sub, i).groups };
-                },
-            };
-        }
-    }
-
-    fn prop(c: *const Compiler, child: Hir.Index, parent: usize) Prop {
-        aegis.assert.invariant(@backingInt(child) < parent, "a child comes before its parent");
-        return c.props[@backingInt(child)];
     }
 
     fn walk(c: *Compiler, root: Hir.Index) BuildError!Fragment {
@@ -464,7 +383,7 @@ const Compiler = struct {
                     // What matches only the empty string matches it once as well as many times.
                     var min = r.min;
                     var max = r.max;
-                    if (c.props[@backingInt(r.sub)].only_empty) {
+                    if (c.hir.property(r.sub).only_empty) {
                         const kept = c.repeats.clamp(min, max);
                         min = kept.min;
                         max = kept.max;
@@ -478,9 +397,8 @@ const Compiler = struct {
                     frame.max = max;
                 },
                 .lookaround => |la| {
-                    if (!c.lookaround) return error.Unsupported;
                     // A positive lookaround's groups are rebuilt from the last place it was taken.
-                    const groups = c.props[@backingInt(la.sub)].groups;
+                    const groups = c.hir.property(la.sub).groups;
                     const slot = if (c.captures and !la.negated and groups != null) std.math.mul(u32, groups.?[0], 2) catch return error.TooLarge else Nfa.no_slot;
                     const id = try c.b.add(.{ .check = .{ .row = la.index, .negated = la.negated, .slot = slot, .next = unset } });
                     return .{ .start = id, .end = id };
@@ -549,7 +467,7 @@ const Compiler = struct {
                     }
                     return .{ .finished = try c.repeat(f.*, r, template) };
                 }
-                if (c.captures and c.repeats.clears() and (f.max orelse 2) > 1) if (c.props[@backingInt(r.sub)].groups) |g| {
+                if (c.captures and c.repeats.clears() and (f.max orelse 2) > 1) if (c.hir.property(r.sub).groups) |g| {
                     const first = std.math.mul(u32, g[0], 2) catch return error.TooLarge;
                     const end = std.math.add(u32, std.math.mul(u32, g[1], 2) catch return error.TooLarge, 2) catch return error.TooLarge;
                     f.clear = try c.b.add(.{ .clear = .{ .first = first, .end = end, .next = unset } });
@@ -567,7 +485,7 @@ const Compiler = struct {
     fn repeat(c: *Compiler, frame: Frame, r: Hir.Repetition, template: Fragment) BuildError!Fragment {
         const lo = frame.lo;
         const hi = c.b.len();
-        const empty_ok = c.props[@backingInt(r.sub)].empty_ok;
+        const empty_ok = c.hir.property(r.sub).empty_ok;
         const checked = c.repeats.checks(empty_ok);
         const count: u32 = frame.max orelse if (checked) frame.min + 1 else @max(frame.min, 1);
         var copies: u32 = 1;
@@ -913,8 +831,7 @@ const Builder = struct {
     }
 
     /// The automaton: empty states gone, each reference to one taken to the state it leads to.
-    /// `hir` names the groups; null, a set's, has only the whole match.
-    fn finish(b: *Builder, gpa: Allocator, scratch: Allocator, starts: Starts, named: ?*const Hir, utf8_mode: bool, patterns: u32) Error!Nfa {
+    fn finish(b: *Builder, gpa: Allocator, scratch: Allocator, starts: Starts, groups: Groups, utf8_mode: bool, patterns: u32) Error!Nfa {
         const states = b.states.items;
         const remap = try scratch.alloc(u32, states.len);
         var count: u32 = 0;
@@ -994,7 +911,7 @@ const Builder = struct {
             out_states[r] = out;
         }
 
-        const named_groups = try GroupNames.of(gpa, named);
+        const named_groups = try GroupNames.of(gpa, groups);
 
         return .{
             .states = out_states,
@@ -1050,17 +967,32 @@ fn skipEmpty(states: []const BState, remap: []u32) void {
     }
 }
 
-/// The automaton's groups and their names, read from `named`; null, a set's, has only the whole
-/// match. The names are copied into one allocation, `bytes`.
+/// The groups an automaton tells apart.
+const Groups = union(enum) {
+    /// The whole match alone: a set's, or one that takes only which strings match.
+    whole,
+    /// As many as the pattern's, by number: a lookaround's body's, whose groups the pattern's own
+    /// automaton names.
+    numbered: u32,
+    /// The pattern's, by number and by name.
+    named: *const Hir,
+};
+
+/// The automaton's groups, and their names where it has them. The names are copied into one
+/// allocation, `bytes`.
 const GroupNames = struct {
     groups: u32,
     names: []?[]const u8,
     bytes: []u8,
 
-    fn of(gpa: Allocator, named: ?*const Hir) Allocator.Error!GroupNames {
-        const no_nodes: []const Hir.Node = &.{};
-        const nodes = if (named) |h| h.nodes else no_nodes;
-        const groups = if (named) |h| h.captures + 1 else 1;
+    fn of(gpa: Allocator, which: Groups) Allocator.Error!GroupNames {
+        const hir = switch (which) {
+            .whole => return .{ .groups = 1, .names = &.{}, .bytes = &.{} },
+            .numbered => |n| return .{ .groups = n, .names = &.{}, .bytes = &.{} },
+            .named => |named| named,
+        };
+        const nodes = hir.nodes;
+        const groups = hir.captures + 1;
         const names = try gpa.alloc(?[]const u8, groups);
         errdefer gpa.free(names);
         @memset(names, null);

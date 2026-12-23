@@ -12,8 +12,9 @@
 //! become, so a pattern past the limit here is one the build would refuse later (`TooLarge`,
 //! `nfa_too_large`). The work done on sets is bounded by the same charge: each step of a set
 //! operation writes a range it was charged for, and a sort runs over ranges charged. What the
-//! pattern's own shape needs (nodes, stacks) is linear in it, bounded by `Limits.pattern`: a
-//! concatenation inside groups inside concatenations is gathered once, by the outermost.
+//! pattern's own shape needs (nodes and their properties, stacks) is linear in it, bounded by
+//! `Limits.pattern`: a concatenation inside groups inside concatenations is gathered once, by the
+//! outermost.
 //!
 //! Without `u` or `v` ECMA-262 reads UTF-16 code units, and the haystack here is UTF-8. A code
 //! point past U+FFFF written whole is matched whole. Half of one named alone (`\uD83D`, or a
@@ -223,9 +224,12 @@ const Translator = struct {
             },
         };
         aegis.assert.invariant(results.items.len == 1, "every node left one result");
+        const nodes = try t.nodes.toOwnedSlice(t.arena);
+        const children = try t.children.toOwnedSlice(t.arena);
         return .{
-            .nodes = try t.nodes.toOwnedSlice(t.arena),
-            .children = try t.children.toOwnedSlice(t.arena),
+            .nodes = nodes,
+            .children = children,
+            .properties = try Hir.propertiesOf(t.arena, nodes, children),
             .root = results.items[0],
             .captures = t.ast.captures,
             .lookarounds = t.lookarounds,

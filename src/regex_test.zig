@@ -1247,6 +1247,9 @@ test "a compile holds a small multiple of its limits, whatever the pattern's lit
         // pattern, with the tables beside them, is within it together.
         .{ .pattern = try repeatText(a, "(?=(?:a{999}){150})", 50), .syntax = ecma },
         .{ .pattern = try repeatText(a, "(?=)", 8192), .syntax = ecma },
+        // Groups in as many bodies: each body's automaton counts the pattern's groups, and holds
+        // nothing for the others'.
+        .{ .pattern = try repeatText(a, "(?=(a))", 5000), .syntax = ecma },
     }) |case| {
         var capped: Capped = .{ .child = gpa, .limit = cap };
         if (Regex.compile(capped.allocator(), case.pattern, .{ .syntax = case.syntax })) |compiled_re| {

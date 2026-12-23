@@ -4,9 +4,15 @@
 //! lookaround is the child of one node at most; one nothing refers to (what `{0}` was on) stays.
 
 const Hir = @This();
+const std = @import("std");
+const aegis = @import("aegis");
+const Allocator = std.mem.Allocator;
 
 nodes: []const Node,
 children: []const Index,
+/// What each node can match, by its index (`propertiesOf`): worked out once per pattern, and read by
+/// every automaton made of it, whichever node that automaton begins at.
+properties: []const Property,
 root: Index,
 /// How many capturing groups, as the pattern's.
 captures: u32,
@@ -62,6 +68,20 @@ pub const Lookaround = struct {
     index: u32,
 };
 
+/// What a node can match, read from its children's.
+pub const Property = struct {
+    /// It can match the empty string.
+    empty_ok: bool,
+    /// It matches nothing but the empty string.
+    only_empty: bool,
+    /// Every match begins at the haystack's start.
+    anchored: bool = false,
+    /// Every match ends at the haystack's end.
+    end_anchored: bool = false,
+    /// The lowest and highest group it holds: a node's groups are numbered in a run.
+    groups: ?[2]u32 = null,
+};
+
 /// A zero-width assertion, each the exact test it makes.
 pub const Look = enum {
     start_text,
@@ -99,4 +119,77 @@ pub fn node(hir: *const Hir, index: Index) Node {
 
 pub fn childrenOf(hir: *const Hir, slice: Slice) []const Index {
     return hir.children[slice.start..][0..slice.len];
+}
+
+pub fn property(hir: *const Hir, index: Index) Property {
+    return hir.properties[@backingInt(index)];
+}
+
+/// The property of each of `nodes`, in one pass: a parent comes after its children.
+pub fn propertiesOf(arena: Allocator, nodes: []const Node, children: []const Index) Allocator.Error![]Property {
+    const out = try arena.alloc(Property, nodes.len);
+    for (nodes, out, 0..) |n, *o, i| o.* = propertyOf(n, children, out[0..i]);
+    return out;
+}
+
+/// The property of `n`, whose children lie among the nodes `before` it.
+pub fn propertyOf(n: Node, children: []const Index, before: []const Property) Property {
+    return switch (n) {
+        .empty => .{ .empty_ok = true, .only_empty = true },
+        .literal, .unicode_class, .byte_class => .{ .empty_ok = false, .only_empty = false },
+        .look => |l| .{ .empty_ok = true, .only_empty = true, .anchored = l == .start_text, .end_anchored = l == .end_text },
+        .repetition => |r| blk: {
+            const sub = childProperty(before, r.sub);
+            break :blk .{
+                .empty_ok = r.min == 0 or sub.empty_ok,
+                .only_empty = sub.only_empty or r.max == 0,
+                .anchored = r.min > 0 and sub.anchored,
+                .end_anchored = r.min > 0 and sub.end_anchored,
+                .groups = sub.groups,
+            };
+        },
+        .capture => |cap| blk: {
+            var p = childProperty(before, cap.sub);
+            p.groups = joinGroups(p.groups, .{ cap.index, cap.index });
+            break :blk p;
+        },
+        .concat => |slice| blk: {
+            var p: Property = .{ .empty_ok = true, .only_empty = true };
+            for (children[slice.start..][0..slice.len], 0..) |child, k| {
+                const sub = childProperty(before, child);
+                p.empty_ok = p.empty_ok and sub.empty_ok;
+                p.only_empty = p.only_empty and sub.only_empty;
+                p.groups = joinGroups(p.groups, sub.groups);
+                if (k == 0) p.anchored = sub.anchored;
+                if (k == slice.len - 1) p.end_anchored = sub.end_anchored;
+            }
+            break :blk p;
+        },
+        .alternation => |slice| blk: {
+            var p: Property = .{ .empty_ok = false, .only_empty = true, .anchored = slice.len > 0, .end_anchored = slice.len > 0 };
+            for (children[slice.start..][0..slice.len]) |child| {
+                const sub = childProperty(before, child);
+                p.empty_ok = p.empty_ok or sub.empty_ok;
+                p.only_empty = p.only_empty and sub.only_empty;
+                p.groups = joinGroups(p.groups, sub.groups);
+                p.anchored = p.anchored and sub.anchored;
+                p.end_anchored = p.end_anchored and sub.end_anchored;
+            }
+            break :blk p;
+        },
+        // Zero-width, reading nothing of the match; its groups are its body's, which an
+        // enclosing quantifier clears with the rest.
+        .lookaround => |la| .{ .empty_ok = true, .only_empty = true, .groups = childProperty(before, la.sub).groups },
+    };
+}
+
+fn childProperty(before: []const Property, child: Index) Property {
+    aegis.assert.invariant(@backingInt(child) < before.len, "a child comes before its parent");
+    return before[@backingInt(child)];
+}
+
+fn joinGroups(a: ?[2]u32, b: ?[2]u32) ?[2]u32 {
+    const x = a orelse return b;
+    const y = b orelse return a;
+    return .{ @min(x[0], y[0]), @max(x[1], y[1]) };
 }
