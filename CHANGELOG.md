@@ -60,6 +60,8 @@ follow [Semantic Versioning](https://semver.org/).
   numeric ones, `.`, `[` and `]`. `(?<année>x)` compiles, and `(?<.a>x)` and `(?<[a>x)` are refused.
 - In a Rust template, a group's number is decimal digits, after a `+` or not, as Rust's `usize` reads one: `$0_1` and
   `${-0}` name a group, and give nothing where there is none.
+- A set's lazy DFA orders the patterns that match at one place by a sort: building a transition no longer costs the
+  square of how many there are.
 - A pattern anchored at the start (`^[a-z]+@x`) is searched from there alone, never by a scan for its inner literal.
 
 ## [0.1.1] - 2026-12-20

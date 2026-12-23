@@ -53,6 +53,28 @@ test "a set says which patterns match, whether any does, and the leftmost-first 
     try expect.equal(Set.Span{ .start = 0, .end = 2 }, ab.span);
 }
 
+test "thousands of patterns that match at one place are each reported, on every path" {
+    // By turns: one whose match leaves nothing to read, one that reads on, and one that is no match.
+    var patterns: [3000][]const u8 = undefined;
+    for (&patterns, 0..) |*p, i| p.* = ([_][]const u8{ "a", "ab*", "b?c" })[i % 3];
+    for ([_]Set.Cache.Path{ .lazy_dfa, .pikevm }) |path| {
+        var set = try Set.compile(gpa, &patterns, .{ .limits = if (path == .pikevm) .{ .lazy_dfa = .fromRaw(0) } else .{} });
+        defer set.deinit();
+        var cache = try set.cache(gpa);
+        defer cache.deinit();
+        var out = try set.patterns(gpa);
+        defer out.deinit();
+        try testing.expect(try set.matches(&cache, "xabb", &out, .{}));
+        try expect.equal(path, cache.last);
+        try expect.equal(2000, out.count());
+        for (0..patterns.len) |i| try expect.equal(i % 3 != 2, out.contains(@fromBackingInt(@as(u32, @intCast(i)))));
+        // Anchored at both ends, only those that read on cover "abb".
+        try testing.expect(try set.matches(&cache, "abb", &out, .{ .anchored = .both }));
+        try expect.equal(1000, out.count());
+        try expect.equal(1, out.first().?.raw());
+    }
+}
+
 test "a whole search counts only a match that covers the span" {
     const patterns = [_][]const u8{ "a", "ab", "a|ab", "b*" };
     var set = try Set.compile(gpa, &patterns, .{});

@@ -790,7 +790,8 @@ fn columnAt(d: *const Dfa, cols: ?Columns, pos: usize) u32 {
 /// before and `unit`; then each thread in order reads `unit` and its target is a seed of the next
 /// state, once; the first thread at the match makes the next state a match and drops every
 /// thread after it (leftmost-first). Reversed, `unit` is the byte before and the state's context
-/// the byte after, and a match drops nothing.
+/// the byte after, and a match drops nothing. In the all kind the patterns matched are put in order
+/// by one sort: the work is the closure's, and a sort of its match states.
 fn next(nfa: *const Nfa, d: *const Dfa, c: *Cache, from_id: u32, unit: ?u8, col: u32) Error!u32 {
     var from = from_id;
     const rec = c.recs[from];
@@ -812,12 +813,10 @@ fn next(nfa: *const Nfa, d: *const Dfa, c: *Cache, from_id: u32, unit: ?u8, col:
                 match = true;
                 if (d.direction == .forward and d.kind == .leftmost_first) break;
                 if (d.kind == .all) {
-                    // Kept apart from the seeds at the end of `joined`, then put after them.
-                    const pats = c.joined[c.joined.len - d.patterns ..];
-                    if (std.mem.findScalar(Key, pats[0..matched], pattern) == null) {
-                        pats[matched] = pattern;
-                        matched += 1;
-                    }
+                    // Kept as they come at the front of `joined`, which holds every thread of a
+                    // closure, and put in order, each once, below.
+                    c.joined[matched] = pattern;
+                    matched += 1;
                 }
                 continue;
             },
@@ -832,10 +831,16 @@ fn next(nfa: *const Nfa, d: *const Dfa, c: *Cache, from_id: u32, unit: ?u8, col:
     const seeds = c.b.items();
     var keys = seeds;
     if (matched > 0) {
-        const pats = c.joined[c.joined.len - d.patterns ..][0..matched];
+        const pats = c.joined[0..matched];
         // Unstable: keys that compare equal are the same key, so no order among them is seen.
         std.mem.sortUnstable(Key, pats, {}, std.sort.asc(Key));
-        @memmove(c.joined[seeds.len..][0..matched], pats);
+        matched = 1;
+        for (pats[1..]) |pattern| if (pattern != pats[matched - 1]) {
+            pats[matched] = pattern;
+            matched += 1;
+        };
+        // After the seeds, which are kept apart in `b` until the patterns have made room.
+        @memmove(c.joined[seeds.len..][0..matched], pats[0..matched]);
         @memcpy(c.joined[0..seeds.len], seeds);
         keys = c.joined[0 .. seeds.len + matched];
     }
