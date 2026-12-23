@@ -153,11 +153,10 @@ does not use the reverse suffix or reverse inner strategy.
 - **reverse_suffix**: every match ends with one literal L, and the pattern has no prefilter of its
   own. The prefilter finds L, the reverse DFA reads back to the earliest start s of a match ending
   there, and the forward DFA, anchored at s, finds the end.
-- **reverse_inner**: chosen where none of the above leads, there is no prefilter and the pattern is not
-  anchored at its start. The top
-  concatenation splits as P·X, where every match of X starts with one of a few literals. The
-  prefilter finds one, P's reverse DFA reads back to s, and a forward search from s confirms or
-  not.
+- **reverse_inner**: chosen where none of the above leads, there is no prefilter and the pattern is
+  not anchored at its start. The top concatenation splits as P·X, where every match of X starts
+  with one of a few literals. The prefilter finds one, P's reverse DFA reads back to s, and a
+  forward search from s confirms or not.
 
 **When the reverse strategies may lead.** Taken plainly, reverse suffix is wrong. In
 `[0-9a-q][^x]*zz|bz` on `abzz`, the first `z` gives `bz` at 1 and the answer [1,4], where the
