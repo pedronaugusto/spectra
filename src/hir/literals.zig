@@ -14,7 +14,9 @@
 //! Every limit bounds what is made: a class past `limit_class` code points or bytes, a
 //! sequence past `limit_total` literals or a literal past `limit_literal_len` bytes is cut or
 //! made infinite, so each `Seq` holds at most `limit_total` literals of `limit_literal_len`
-//! bytes. Literal bytes are shared between sequences, never written once made.
+//! bytes. Literal bytes are shared between sequences, never written once made. A pattern makes a
+//! sequence per node, so what a compile extracts is charged together (`extractWithin`): past the
+//! charge the literals are not worth their cost, and the sequence is infinite.
 //!
 //! Which literals make a good prefilter (byte frequencies, the preference optimization) is the
 //! prefilters' choice, with them; a required inner literal is the meta engine's, reading these.
@@ -22,6 +24,7 @@ const std = @import("std");
 const aegis = @import("aegis");
 const Allocator = std.mem.Allocator;
 const Hir = @import("../Hir.zig");
+const Charged = @import("../Charged.zig");
 
 pub const Literal = struct {
     bytes: []const u8,
@@ -389,6 +392,16 @@ pub const Extractor = struct {
             }
         }
         return done;
+    }
+
+    /// `extract`, charged to `charged`, which the extractions of one compile share: infinite where
+    /// it takes more than is left, and so is every one asked for after.
+    pub fn extractWithin(e: Extractor, charged: *Charged, hir: *const Hir) Allocator.Error!Seq {
+        if (charged.over) return .infinite;
+        return e.extract(charged.allocator(), hir) catch |err| {
+            if (charged.over) return .infinite;
+            return err;
+        };
     }
 
     fn repetition(e: Extractor, arena: Allocator, r: Hir.Repetition, sub: *Seq) Allocator.Error!Seq {

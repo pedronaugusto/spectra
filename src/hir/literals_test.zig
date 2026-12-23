@@ -7,6 +7,7 @@ const parse_mod = @import("../syntax/parse.zig");
 const Ast = @import("../syntax/Ast.zig");
 const Syntax = @import("../Syntax.zig");
 const Hir = @import("../Hir.zig");
+const Charged = @import("../Charged.zig");
 const translate_mod = @import("translate.zig");
 const suffix = @import("suffix.zig");
 const literals = @import("literals.zig");
@@ -310,6 +311,24 @@ test "extraction's work is linear in the pattern, whatever its shape" {
             return err;
         };
     }
+}
+
+test "extractions charged together are infinite past the charge, and after it" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const long = try hirOf(a, try std.mem.concat(a, u8, &.{ "[a-e][a-e][a-j]", try repeated(a, "^", 1000) }), .{});
+    const short = try hirOf(a, "abc", .{});
+    var charged: Charged = .{ .child = a, .left = 64 * 1024 };
+    const first = try (Extractor{}).extractWithin(&charged, &short);
+    try testing.expectEqualStrings("[E:abc]", try show(a, &first));
+    const past = try (Extractor{}).extractWithin(&charged, &long);
+    try testing.expectEqualStrings("inf", try show(a, &past));
+    const after = try (Extractor{}).extractWithin(&charged, &short);
+    try testing.expectEqualStrings("inf", try show(a, &after));
+    // Memory that ran out is no charge spent.
+    var none: Charged = .{ .child = testing.failing_allocator, .left = 64 * 1024 };
+    try expect.failure(error.OutOfMemory, (Extractor{}).extractWithin(&none, &short));
 }
 
 // The proofs behind the reverse suffix strategy (suffix.zig), over a chain of repetitions.

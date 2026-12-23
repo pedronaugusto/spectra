@@ -38,6 +38,8 @@ follow [Semantic Versioning](https://semver.org/).
   automaton made before it, and only those.
 - A concatenation inside groups inside concatenations is gathered once: translating nested groups takes memory linear
   in the pattern, and a lookaround grouped inside another's body (`(?=(?:a(?<=a))b)`) is searched as part of it.
+- The literals a compile extracts are charged to `Limits.nfa` together; past the charge the pattern goes without the
+  prefilter they would give.
 
 ## [0.1.1] - 2026-12-20
 

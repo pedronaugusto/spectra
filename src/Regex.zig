@@ -17,6 +17,7 @@ const aegis = @import("aegis");
 const Allocator = std.mem.Allocator;
 const Syntax = @import("Syntax.zig");
 const Limits = @import("Limits.zig");
+const Charged = @import("Charged.zig");
 const Ast = @import("syntax/Ast.zig");
 const parse_mod = @import("syntax/parse.zig");
 const diagnostic_zig = @import("syntax/diagnostic.zig");
@@ -197,10 +198,12 @@ pub fn compile(gpa: Allocator, pattern: []const u8, options: Options) CompileErr
     errdefer if (one) |*d| d.deinit(gpa);
     const sizes = backtrack.sizes(&nfa, options.limits.backtrack.raw());
     const backtracker: ?backtrack.Sizes = if (sizes.longest() != null) sizes else null;
-    const prefixes = try (literals_mod.Extractor{}).extract(a, &hir);
+    // Every literal this compile extracts, together: past the limit it goes without the rest.
+    var extraction: Charged = .{ .child = a, .left = options.limits.nfa.raw() };
+    const prefixes = try (literals_mod.Extractor{}).extractWithin(&extraction, &hir);
     var prefilter = if (options.prefilter) try prefilter_mod.choose(gpa, &prefixes, options.limits.prefilter.raw()) else null;
     errdefer if (prefilter) |*p| p.deinit(gpa);
-    var suffix: ?Suffix = if (options.prefilter and prefilter == null and dfa != null and reverse != null) try suffixOf(gpa, a, &hir, options.limits.prefilter.raw()) else null;
+    var suffix: ?Suffix = if (options.prefilter and prefilter == null and dfa != null and reverse != null) try suffixOf(gpa, a, &extraction, &hir, options.limits.prefilter.raw()) else null;
     errdefer if (suffix) |*s| s.prefilter.deinit(gpa);
     var strategy = strategy_mod.choose(&nfa, dfa != null, reverse != null, prefilter != null and prefilter.?.exactLen() != null and literalAlone(&nfa, &prefixes), suffix != null);
     if (strategy != .reverse_suffix) if (suffix) |*s| {
@@ -208,7 +211,7 @@ pub fn compile(gpa: Allocator, pattern: []const u8, options: Options) CompileErr
         suffix = null;
     };
     // Reverse inner where nothing better leads: no prefilter, no suffix, anchored at neither end.
-    var inner: ?Inner = if (options.prefilter and strategy == .core and prefilter == null) try innerOf(gpa, a, &hir, options, whole) else null;
+    var inner: ?Inner = if (options.prefilter and strategy == .core and prefilter == null) try innerOf(gpa, a, &extraction, &hir, options, whole) else null;
     errdefer if (inner) |*i| i.deinit(gpa);
     if (inner != null) strategy = .reverse_inner;
     // What each search's cache would hold, refused before any is made.
@@ -367,11 +370,11 @@ fn join(a: ?[2]u32, b: ?[2]u32) ?[2]u32 {
 /// The split of `hir`'s top concatenation P·X at the first child after the first whose
 /// matches start with literals a prefilter finds, with P's reverse automaton and its lazy DFA,
 /// where hir/inner.zig proves the split may lead; null otherwise.
-fn innerOf(gpa: Allocator, arena: Allocator, hir: *const Hir, options: Options, whole: Ast.Span) Allocator.Error!?Inner {
+fn innerOf(gpa: Allocator, arena: Allocator, extraction: *Charged, hir: *const Hir, options: Options, whole: Ast.Span) Allocator.Error!?Inner {
     const kids = inner_mod.topConcat(hir) orelse return null;
     for (1..kids.len) |at| {
         const view = inner_mod.rootedAt(hir, kids[at]);
-        var seq = try (literals_mod.Extractor{}).extract(arena, &view);
+        var seq = try (literals_mod.Extractor{}).extractWithin(extraction, &view);
         const lits = seq.literals() orelse continue;
         // Prefixes of X's first part only: the literals start a match of X, not end one.
         if (seq.list) |*list| for (list.items) |*lit| {
@@ -410,8 +413,8 @@ fn innerOf(gpa: Allocator, arena: Allocator, hir: *const Hir, options: Options, 
 
 /// The literal every match of `hir` ends with, its longest such, with its prefilter, where
 /// hir/suffix.zig proves it may lead the search; null otherwise.
-fn suffixOf(gpa: Allocator, arena: Allocator, hir: *const Hir, limit: usize) Allocator.Error!?Suffix {
-    const seq = try (literals_mod.Extractor{ .kind = .suffix }).extract(arena, hir);
+fn suffixOf(gpa: Allocator, arena: Allocator, extraction: *Charged, hir: *const Hir, limit: usize) Allocator.Error!?Suffix {
+    const seq = try (literals_mod.Extractor{ .kind = .suffix }).extractWithin(extraction, hir);
     const lits = seq.literals() orelse return null;
     if (lits.len == 0) return null;
     var common = lits[0].bytes;

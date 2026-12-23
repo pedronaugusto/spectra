@@ -1026,6 +1026,66 @@ test "a chain of repetitions as long as the pattern compiles, and is searched" {
     }
 }
 
+/// An allocator that holds at most `limit` bytes at once, and is out of memory past them.
+const Capped = struct {
+    child: std.mem.Allocator,
+    limit: usize,
+    held: usize = 0,
+
+    fn allocator(c: *Capped) std.mem.Allocator {
+        return .{ .ptr = c, .vtable = &.{ .alloc = alloc, .resize = resize, .remap = remap, .free = free } };
+    }
+    fn fits(c: *const Capped, from: usize, to: usize) bool {
+        return c.held - from + to <= c.limit;
+    }
+    fn alloc(ctx: *anyopaque, len: usize, alignment: std.mem.Alignment, ret: usize) ?[*]u8 {
+        const c: *Capped = @ptrCast(@alignCast(ctx));
+        if (!c.fits(0, len)) return null;
+        const p = c.child.rawAlloc(len, alignment, ret) orelse return null;
+        c.held += len;
+        return p;
+    }
+    fn resize(ctx: *anyopaque, memory: []u8, alignment: std.mem.Alignment, new_len: usize, ret: usize) bool {
+        const c: *Capped = @ptrCast(@alignCast(ctx));
+        if (!c.fits(memory.len, new_len) or !c.child.rawResize(memory, alignment, new_len, ret)) return false;
+        c.held = c.held - memory.len + new_len;
+        return true;
+    }
+    fn remap(ctx: *anyopaque, memory: []u8, alignment: std.mem.Alignment, new_len: usize, ret: usize) ?[*]u8 {
+        const c: *Capped = @ptrCast(@alignCast(ctx));
+        if (!c.fits(memory.len, new_len)) return null;
+        const p = c.child.rawRemap(memory, alignment, new_len, ret) orelse return null;
+        c.held = c.held - memory.len + new_len;
+        return p;
+    }
+    fn free(ctx: *anyopaque, memory: []u8, alignment: std.mem.Alignment, ret: usize) void {
+        const c: *Capped = @ptrCast(@alignCast(ctx));
+        c.held -= memory.len;
+        c.child.rawFree(memory, alignment, ret);
+    }
+};
+
+test "a compile holds a small multiple of its limits, whatever the pattern's literals and lookarounds" {
+    var arena: std.heap.ArenaAllocator = .init(gpa);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const cap = 192 * 1024 * 1024;
+    for ([_]struct { pattern: []const u8, syntax: Syntax = .{} }{
+        // 250 literals carried across as many assertions as the pattern holds, read forward, as a
+        // repetition's operand, and backward.
+        .{ .pattern = try std.mem.concat(a, u8, &.{ "[a-e][a-e][a-j]", try repeatText(a, "^", 65_500) }) },
+        .{ .pattern = try std.mem.concat(a, u8, &.{ "[a-e][a-e][a-j]", try repeatText(a, "(?:)?", 13_000) }) },
+        .{ .pattern = try std.mem.concat(a, u8, &.{ "\\w", try repeatText(a, "^", 65_500), "[a-e][a-e][a-j]" }) },
+    }) |case| {
+        var capped: Capped = .{ .child = gpa, .limit = cap };
+        if (Regex.compile(capped.allocator(), case.pattern, .{ .syntax = case.syntax })) |compiled_re| {
+            var re = compiled_re;
+            re.deinit();
+        } else |err| try expect.equal(error.TooLarge, err);
+        try expect.equal(0, capped.held);
+    }
+}
+
 fn anySuffixed(_: void, case: *shakedown.Case) !void {
     const s = case.source;
     var state: std.heap.ArenaAllocator = .init(case.gpa);

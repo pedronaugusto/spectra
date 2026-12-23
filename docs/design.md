@@ -49,7 +49,8 @@ shakedown, strand and preflight are dev dependencies, outside a consumer's closu
    happen here, in time linear in the ranges.
 3. **Extract literals** (`hir/literals.zig`, regex-syntax's extractor): the literals every match
    starts with and ends with, and the prefixes of each part of the top concatenation. The
-   prefilters and the literal strategies read them.
+   prefilters and the literal strategies read them. What one compile extracts is charged to
+   `Limits.nfa` as a whole; past it the pattern goes without the literals not yet read.
 4. **Compile** (`nfa/compile.zig`) to a Thompson NFA over bytes. UTF-8 classes become minimal byte
    automata (Daciuk's algorithm, finished states shared). Assertions are states that
    `nfa/look.zig` tests against the whole haystack, whatever span is searched. A repetition
