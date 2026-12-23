@@ -114,7 +114,7 @@ test "the grammar's forms parse to their shapes" {
         .{ "\\A\\z\\b\\B\\<\\>", "[@start_text@end_text@word_boundary@not_word_boundary@word_start@word_end]" },
         .{ "\\b{start}\\b{end-half}", "[@word_start@word_end_half]" },
         .{ "\\d\\S\\w", "[\\digit\\!space\\word]" },
-        .{ "\\pL\\p{Greek}\\P{sc=Han}\\p{^Lu}", "[\\p{L}\\p{Greek}\\p{^sc=Han}\\p{^Lu}]" },
+        .{ "\\pL\\p{Greek}\\P{sc=Han}\\P{Lu}", "[\\p{L}\\p{Greek}\\p{^sc=Han}\\p{^Lu}]" },
         .{ "\\x41\\x{1F600}\\u00e9\\U0001F600", "['A''😀''é''😀']" },
         .{ "\\.\\*\\-\\ ", "['.''*''-'' ']" },
         .{ "[a-z0]", "[a-z0]" },

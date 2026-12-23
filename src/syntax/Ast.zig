@@ -102,7 +102,7 @@ pub const Perl = struct {
     negated: bool,
 };
 
-/// `\pN`, `\p{Greek}`, `\p{sc=Greek}`, `\p{^Greek}`, `\PN`: names borrowed from the pattern,
+/// `\pN`, `\p{Greek}`, `\p{sc=Greek}`, `\PN`: names borrowed from the pattern,
 /// or from the arena where `x` left something out of them, resolved against xenoglyph's
 /// properties when translated.
 pub const Unicode = struct {

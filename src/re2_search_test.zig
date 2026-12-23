@@ -1,12 +1,13 @@
 //! RE2's search tests (re2/testing/search_test.cc, `simple_tests`, RE2 commit 2da0056; RE2 is
 //! BSD-3-Clause, its licence in LICENSES/re2-BSD.txt): every pattern and text of that table, as
 //! RE2's tester runs them, through the Rust dialect, which reads RE2's syntax but for `\C` (any
-//! byte) and RE2's octal escapes, refused as Invalid and counted. RE2's table gives no answers, its
-//! engines are checked against each other and a backtracker; here every pattern spectra compiles,
-//! in Unicode, case-insensitive and bytes modes, is searched over its text and over the text with
-//! a byte off either end (assertions still seeing the whole), anchored and not, and the public
-//! engine's match and groups, the PikeVM alone's and is-match are checked against the test
-//! backtracker's. The table was read out of the C source by a text parse, its escapes undone.
+//! byte) and RE2's octal escapes, refused as Invalid and counted, and for `\p{^Greek}`. RE2's
+//! table gives no answers, its engines are checked against each other and a backtracker; here
+//! every pattern spectra compiles, in Unicode, case-insensitive and bytes modes, is searched
+//! over its text and over the text with a byte off either end (assertions still seeing the
+//! whole), anchored and not, and the public engine's match and groups, the PikeVM alone's and
+//! is-match are checked against the test backtracker's. The table was read out of the C source
+//! by a text parse, its escapes undone.
 const std = @import("std");
 const Regex = @import("Regex.zig");
 const Syntax = @import("Syntax.zig");
@@ -198,18 +199,19 @@ const cases = [_]struct { []const u8, []const u8 }{
     .{ "\\x{61}", "a" },
     .{ "\\x61", "a" },
     .{ "\\x{00000061}", "a" },
+    // RE2's `\p{^Greek}` and `\P{^Greek}` are written the crate's way, `\P{Greek}` and `\p{Greek}`.
     .{ "\\p{Greek}+", "a\xce\xb1\xce\xb2b" },
     .{ "\\P{Greek}+", "a\xce\xb1\xce\xb2b" },
-    .{ "\\p{^Greek}+", "a\xce\xb1\xce\xb2b" },
-    .{ "\\P{^Greek}+", "a\xce\xb1\xce\xb2b" },
+    .{ "\\P{Greek}+", "a\xce\xb1\xce\xb2b" },
+    .{ "\\p{Greek}+", "a\xce\xb1\xce\xb2b" },
     .{ "[^0-9]+", "abc123" },
     .{ "\\p{Nd}+", "abc123\xc2\xb2\xc2\xb3\xc2\xbc\xc2\xbd\xc2\xbe\xe2\x82\x80\xe2\x82\x89" },
-    .{ "\\p{^Nd}+", "abc123\xc2\xb2\xc2\xb3\xc2\xbc\xc2\xbd\xc2\xbe\xe2\x82\x80\xe2\x82\x89" },
     .{ "\\P{Nd}+", "abc123\xc2\xb2\xc2\xb3\xc2\xbc\xc2\xbd\xc2\xbe\xe2\x82\x80\xe2\x82\x89" },
-    .{ "\\P{^Nd}+", "abc123\xc2\xb2\xc2\xb3\xc2\xbc\xc2\xbd\xc2\xbe\xe2\x82\x80\xe2\x82\x89" },
+    .{ "\\P{Nd}+", "abc123\xc2\xb2\xc2\xb3\xc2\xbc\xc2\xbd\xc2\xbe\xe2\x82\x80\xe2\x82\x89" },
+    .{ "\\p{Nd}+", "abc123\xc2\xb2\xc2\xb3\xc2\xbc\xc2\xbd\xc2\xbe\xe2\x82\x80\xe2\x82\x89" },
     .{ "\\pN+", "abc123\xc2\xb2\xc2\xb3\xc2\xbc\xc2\xbd\xc2\xbe\xe2\x82\x80\xe2\x82\x89" },
     .{ "\\p{N}+", "abc123\xc2\xb2\xc2\xb3\xc2\xbc\xc2\xbd\xc2\xbe\xe2\x82\x80\xe2\x82\x89" },
-    .{ "\\p{^N}+", "abc123\xc2\xb2\xc2\xb3\xc2\xbc\xc2\xbd\xc2\xbe\xe2\x82\x80\xe2\x82\x89" },
+    .{ "\\P{N}+", "abc123\xc2\xb2\xc2\xb3\xc2\xbc\xc2\xbd\xc2\xbe\xe2\x82\x80\xe2\x82\x89" },
     .{ "\\p{Any}+", "abc123" },
     .{ "(?i)[@-A]+", "@AaB" },
     .{ "(?i)[A-Z]+", "aAzZ" },

@@ -228,6 +228,16 @@ test "Rust: Unicode names compare loosely, a script alone is its extensions, and
     try testing.expect(!try takes("(?i)\\P{Lu}", .{}, 'A'));
     try expectRefused("\\p{Klingon}", .{}, error.Invalid, .unicode_property_unknown);
     try expectRefused("\\p{gc=Klingon}", .{}, error.Invalid, .unicode_property_unknown);
+    // A `^` is the name's own character, which no property has: `\P` negates.
+    for ([_][]const u8{ "a\\p{^Greek}b", "a\\P{^Greek}b", "a\\p{^sc=Han}b" }) |pattern| {
+        try expectRefused(pattern, .{}, error.Invalid, .unicode_property_unknown);
+        var s: State = .{};
+        defer s.deinit();
+        var d: parse_mod.Diagnostics = .{};
+        try expect.failure(error.Invalid, hirOf(s.arena(), pattern, .{}, &d));
+        try expect.equal(Ast.Span{ .start = 1, .end = @intCast(pattern.len - 1) }, d.span);
+    }
+    try expectRefused("[\\p{^Greek}]", .{}, error.Invalid, .unicode_property_unknown);
     try expectRefused("\\p{Script}", .{}, error.Invalid, .unicode_property_unknown);
     try expectRefused("\\p{age=3.0}", .{}, error.Unsupported, .unsupported_unicode_property);
     // The break properties are xenoglyph's ranges; their obsolete values name nothing.

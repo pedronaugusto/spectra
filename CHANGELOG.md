@@ -23,6 +23,8 @@ follow [Semantic Versioning](https://semver.org/).
   the cache until its next search, in place of filling a slice of `captureCount()` spans. The cache allocates them
   once; `cacheBytes` and `Limits.cache` count them.
 - `Regex.replace` and `split` take no slice of groups; `limit` is in their options: `.{ .limit = 1 }`.
+- In the Rust dialect `\p{^Greek}` is refused, as Rust's `regex` refuses it: no property has that name
+  (`unicode_property_unknown`). Write `\P{Greek}`.
 - A cache serves one iteration at a time, checked in every build: `Matches`, `Splits` and `replace` refuse to go on
   once another search begins on their cache. A search inside the loop takes a cache of its own.
 - A cache serves the `Regex` it was made for, checked in every build: a search with a cache of another one, the same

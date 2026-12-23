@@ -508,10 +508,8 @@ const Parser = struct {
         return @intCast(value);
     }
 
-    /// After `\p` or `\P`: one letter, or a name in braces, `^` negating, `=`, `:` or `!=` before
-    /// a value.
-    fn unicodeClass(p: *Parser, start: u32, upper: bool, ignore_whitespace: bool) Error!Ast.Unicode {
-        var negated = upper;
+    /// After `\p` or `\P`: one letter, or a name in braces, `=`, `:` or `!=` before a value.
+    fn unicodeClass(p: *Parser, start: u32, negated: bool, ignore_whitespace: bool) Error!Ast.Unicode {
         p.skipIgnored(ignore_whitespace);
         if (p.peek() != '{') {
             const c = p.peek() orelse return p.fail(start, p.at, .unicode_class_invalid);
@@ -520,13 +518,9 @@ const Parser = struct {
             return .{ .name = p.pattern[p.at - 1 .. p.at], .value = null, .negated = negated };
         }
         p.at += 1;
-        var body = try p.classBody(ignore_whitespace);
+        const body = try p.classBody(ignore_whitespace);
         if (p.atEnd()) return p.fail(start, p.at, .unicode_class_invalid);
         p.at += 1;
-        if (body.len != 0 and body[0] == '^') {
-            negated = !negated;
-            body = body[1..];
-        }
         if (std.mem.find(u8, body, "!=")) |i| {
             if (i == 0 or i + 2 == body.len) return p.fail(start, p.at, .unicode_class_invalid);
             return .{ .name = body[0..i], .value = body[i + 2 ..], .negated = !negated };
