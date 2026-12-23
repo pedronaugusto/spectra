@@ -208,29 +208,13 @@ pub const Cache = struct {
 
 /// The leftmost-first match in `input`: where it ends, with as many slots as `slots` holds
 /// written (group `g`'s start and end at `2g` and `2g+1`, null where it took no part). In UTF-8,
-/// an empty match that would split a code point is passed over for the next one.
+/// an empty match that would split a code point is passed over for the next one, in the same scan:
+/// its thread ends there, and the others go on.
 pub fn search(nfa: *const Nfa, cache: *Cache, input: Input, slots: []?usize) ?usize {
     aegis.assert.invariant(cache.states == nfa.states.len, "a cache searches the automaton it was made for");
     aegis.assert.invariant(slots.len <= nfa.slots(), "a search writes the slots the automaton has");
     aegis.assert.invariant(input.span.start <= input.span.end and input.span.end <= input.haystack.len, "a span lies in its haystack");
     cache.visited = 0;
-    var end = searchOnce(nfa, cache, input, slots) orelse return null;
-    if (!(nfa.utf8 and nfa.empty_ok)) return end;
-    // regex-automata's `skip_splits_fwd`: an anchored search has no later match to take.
-    var again = input;
-    while (!isBoundary(input.haystack, end)) {
-        if (input.startAnchored()) return null;
-        again.span.start += 1;
-        end = searchOnce(nfa, cache, again, slots) orelse return null;
-    }
-    return end;
-}
-
-/// Whether a match may end at `at` (`oracle.isBoundary`).
-pub const isBoundary = oracle.isBoundary;
-
-fn searchOnce(nfa: *const Nfa, cache: *Cache, input: Input, slots: []?usize) ?usize {
-    if (input.span.start > input.span.end) return null;
     const stride = slots.len;
     const start = nfa.start_anchored;
     const anchored = input.startAnchored() or nfa.start_anchored == nfa.start_unanchored;
@@ -240,7 +224,6 @@ fn searchOnce(nfa: *const Nfa, cache: *Cache, input: Input, slots: []?usize) ?us
     next.set.len = 0;
     var found: ?usize = null;
     var at = input.span.start;
-    const visited_before = cache.visited;
     if (cache.rows) |r| if (r.streams) r.cache.begin(r.plan, at);
     while (at <= input.span.end) : (at += 1) {
         if (curr.set.len == 0) {
@@ -260,10 +243,13 @@ fn searchOnce(nfa: *const Nfa, cache: *Cache, input: Input, slots: []?usize) ?us
     }
     if (safety) {
         const positions = input.span.end - input.span.start + 1;
-        aegis.assert.invariant(cache.visited - visited_before <= 2 * nfa.states.len * lanes(nfa) * positions, "a search enters each thread at most once per position and step");
+        aegis.assert.invariant(cache.visited <= 2 * nfa.states.len * lanes(nfa) * positions, "a search enters each thread at most once per position and step");
     }
     return found;
 }
+
+/// Whether a match may end at `at` (`oracle.isBoundary`).
+pub const isBoundary = oracle.isBoundary;
 
 /// Reading backward from `input.span.end`, anchored there, down to no further than its start:
 /// the preferred match, in ECMA-262's backward direction (a lookbehind's body, compiled
@@ -342,6 +328,9 @@ fn nexts(nfa: *const Nfa, cache: *Cache, curr: *Active, next: *Active, input: In
                 // Short of the span's end, a whole match is no match, and the threads after
                 // this one go on.
                 if (input.whole and at != input.span.end) continue;
+                // An empty match inside a code point is none either. It starts there, where no
+                // match of UTF-8 but an empty one can, so passing it over loses no other.
+                if (nfa.utf8 and nfa.empty_ok and !isBoundary(input.haystack, at)) continue;
                 @memcpy(slots, curr.row(stride, key));
                 cache.pattern = pattern;
                 return true;

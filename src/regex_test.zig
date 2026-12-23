@@ -504,6 +504,76 @@ test "a search's work is linear in the haystack on what makes a backtracker expo
     }
 }
 
+test "passing over empty matches inside code points is linear, in every engine" {
+    var arena: std.heap.ArenaAllocator = .init(gpa);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const n = 3000;
+    for ([_]struct { pattern: []const u8, unit: []const u8, tail: []const u8 = "" }{
+        // `\B` holds inside the one code point past ASCII and nowhere else.
+        .{ .pattern = "\\B", .unit = "a-", .tail = "a\u{e9}a" },
+        // Inside each of many.
+        .{ .pattern = "\\B", .unit = "a\u{e9}", .tail = "a" },
+        // Inside each of many, while a preferred alternative reads on to the end and fails.
+        .{ .pattern = "[^z]*z|\\B", .unit = "a\u{e9}", .tail = "a" },
+        // With a lookbehind, whose lane starts at the haystack's start.
+        .{ .pattern = "(?<!q)\\B", .unit = "a\u{e9}", .tail = "a" },
+    }) |case| {
+        errdefer std.debug.print("/{s}/\n", .{case.pattern});
+        var re = try compiled(case.pattern, ecma);
+        defer re.deinit();
+        var work: [2]struct { find: usize, pike: usize = 0, back: usize = 0 } = undefined;
+        for ([_]usize{ n, 4 * n }, &work) |times, *w| {
+            const h = try std.mem.concat(a, u8, &.{ try repeatText(a, case.unit, times), case.tail });
+            var cache = try re.cache(gpa);
+            defer cache.deinit();
+            try expect.equal(null, try re.find(&cache, h, .{}));
+            w.* = .{ .find = cache.pike.visited };
+            if (cache.lazy) |l| w.find += l.visited;
+            if (cache.reverse) |r| w.find += r.visited;
+            if (cache.back) |b| w.find += b.explored;
+            if (cache.look_stream_lazy) |l| w.find += l.visited;
+            if (cache.look_stream) |l| w.find += l.visited;
+            try expect.equal(false, try re.isMatch(&cache, h, .{}));
+            if (re.look != null) continue;
+            // Each engine alone: the backtracker on what its bits hold.
+            const threads = pikevm.sizes(&re.nfa).threads;
+            try expect.equal(null, pikevm.search(&re.nfa, &cache.pike, .of(h), &.{}));
+            try testing.expect(cache.pike.visited <= 2 * threads * (h.len + 1));
+            // It starts at a code point, as `h` does.
+            const short = h[h.len - @min(h.len, 1000) ..];
+            if (bounded.search(&re.nfa, &cache.back.?, .of(short), &.{})) |end| {
+                try expect.equal(null, end);
+                try testing.expect(cache.back.?.explored <= threads * (short.len + 1));
+            } else |err| try expect.equal(error.Deep, err);
+        }
+        errdefer std.debug.print("{d} then {d}\n", .{ work[0].find, work[1].find });
+        try testing.expect(work[1].find <= 4 * work[0].find + 4 * pikevm.sizes(&re.nfa).threads);
+    }
+}
+
+test "an empty match inside a code point hides no match begun before it, nor one after" {
+    for ([_]struct { pattern: []const u8, syntax: Syntax = ecma, haystack: []const u8, want: ?Regex.Span }{
+        .{ .pattern = "\\u00e9a|\\B", .haystack = "a\u{e9}a", .want = .{ .start = 1, .end = 4 } },
+        .{ .pattern = "(?-u:\\B)|\u{e9}a", .syntax = .{}, .haystack = "a\u{e9}a", .want = .{ .start = 1, .end = 4 } },
+        .{ .pattern = "\\B|b", .haystack = "a\u{e9}a-b", .want = .{ .start = 5, .end = 6 } },
+        .{ .pattern = "\\B", .haystack = "a\u{e9}a--", .want = .{ .start = 5, .end = 5 } },
+        .{ .pattern = "(?<!q)\\B", .haystack = "a\u{e9}a--", .want = .{ .start = 5, .end = 5 } },
+        .{ .pattern = "\\B", .haystack = "a\u{e9}a", .want = null },
+    }) |case| {
+        errdefer std.debug.print("/{s}/ on {s}\n", .{ case.pattern, case.haystack });
+        var re = try compiled(case.pattern, case.syntax);
+        defer re.deinit();
+        var cache = try re.cache(gpa);
+        defer cache.deinit();
+        try expect.equal(case.want, try re.find(&cache, case.haystack, .{}));
+        try expect.equal(case.want != null, try re.isMatch(&cache, case.haystack, .{}));
+        if (try re.captures(&cache, case.haystack, .{})) |groups| try expect.equal(case.want, groups[0]) else try expect.equal(null, case.want);
+        // Anchored inside the code point, there is none.
+        try expect.equal(null, try re.find(&cache, case.haystack, .{ .span = .{ .start = 2, .end = case.haystack.len }, .anchored = .start }));
+    }
+}
+
 test "a cache holds what Limits.cache bounds: counted once, refused at compile past it" {
     // What Cache.init allocates is the figure the compiler checked, byte for byte.
     var re = try Regex.compile(testing.allocator, "(a)(b)+(?:c|d|e)\\w{3}", .{});

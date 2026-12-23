@@ -40,10 +40,12 @@
 //! The cache has a fixed capacity, allocated once, and is cleared when full; the state being
 //! left is kept across the clear. A pattern whose DFA outgrows the capacity would clear on
 //! almost every byte, so after three clears a search that read fewer than ten bytes per state
-//! built since the last clear gives up (`error.GaveUp`), RE2's and regex-automata's rule. On a
-//! quit or a give-up the caller runs the PikeVM over the whole span from its start: the work
-//! is the lazy DFA's (a byte builds at most one transition, which costs one closure over the
-//! automaton, as the PikeVM's step does) and then the PikeVM's, linear both.
+//! built since the last clear gives up (`error.GaveUp`), RE2's and regex-automata's rule. It gives
+//! up too where passing over empty matches inside code points, which starts it again past each,
+//! would read a byte a third time (`searchFrom`). On a quit or a give-up the caller runs the
+//! PikeVM over the whole span from its start: the work is the lazy DFA's (a byte builds at most
+//! one transition, which costs one closure over the automaton, as the PikeVM's step does) and
+//! then the PikeVM's, linear both.
 const std = @import("std");
 const aegis = @import("aegis");
 const Allocator = std.mem.Allocator;
@@ -62,7 +64,8 @@ pub const Input = pikevm.Input;
 pub const Error = error{
     /// A byte past 0x7f where an assertion needs more than one byte of context.
     Quit,
-    /// The cache cleared too often for the bytes read.
+    /// The cache cleared too often for the bytes read, or going on past empty matches that split
+    /// a code point would read bytes over again.
     GaveUp,
 };
 
@@ -477,6 +480,12 @@ pub fn search(nfa: *const Nfa, d: *const Dfa, c: *Cache, input: Input) Error!?us
 /// where an empty match split a code point. The match is the leftmost-first from there. With
 /// `pre`, the pattern's prefilter skips to where a match may start.
 /// With lookaround (`d.look`), `cols` gives the stored rows its columns are read from.
+///
+/// A state knows no position, so an empty match inside a code point ends a scan, and the next
+/// starts past it: no match starts before it. A scan that went on past the match it found, for a
+/// preferred one that never came, has read what the next will read; so has every scan of
+/// lookaround's lanes, which start at the haystack's start. The search gives up rather than let a
+/// byte be read a third time: the PikeVM passes such matches over in one scan.
 pub fn searchFrom(nfa: *const Nfa, d: *const Dfa, c: *Cache, input: Input, from: *usize, pre: ?*const Prefilter, cols: ?Columns) Error!?usize {
     aegis.assert.invariant(d.direction == .forward, "a forward search reads a forward lazy DFA");
     aegis.assert.invariant(c.threads == d.threads and c.rows.len == @as(usize, d.states) * d.stride, "a cache searches the automaton it was made for");
@@ -485,16 +494,21 @@ pub fn searchFrom(nfa: *const Nfa, d: *const Dfa, c: *Cache, input: Input, from:
     c.candidates = 0;
     c.skipped = 0;
     from.* = input.span.start;
-    var end = try searchOnce(nfa, d, c, input, pre, cols) orelse return null;
-    if (!(nfa.utf8 and nfa.empty_ok)) return end;
+    const splits = nfa.utf8 and nfa.empty_ok;
+    const lanes = if (d.look) |l| l.lane_starts.len > 0 else false;
     var again = input;
-    while (!pikevm.isBoundary(input.haystack, end)) {
+    // Where the scans before the last had read to.
+    var read = input.span.start;
+    while (true) {
+        const end = try searchOnce(nfa, d, c, again, splits, pre, cols) orelse return null;
+        if (!splits or pikevm.isBoundary(input.haystack, end)) return end;
+        // Anchored, there is no later match to take.
         if (input.anchored) return null;
-        again.span.start += 1;
+        if (lanes or end + 1 < read) return error.GaveUp;
+        read = @max(read, c.stopped);
+        again.span.start = end + 1;
         from.* = again.span.start;
-        end = try searchOnce(nfa, d, c, again, pre, cols) orelse return null;
     }
-    return end;
 }
 
 /// Reversed: where the match ending at `input.span.end` that starts earliest begins, no earlier
@@ -551,7 +565,10 @@ pub fn searchReverseLimited(nfa: *const Nfa, d: *const Dfa, c: *Cache, input: In
     return found;
 }
 
-fn searchOnce(nfa: *const Nfa, d: *const Dfa, c: *Cache, input: Input, pre: ?*const Prefilter, cols: ?Columns) Error!?usize {
+/// One scan: where the leftmost-first match ends, which with `splits` (UTF-8, and a match may be
+/// empty) may be inside a code point. With `input.earliest` it stops at the first match that is
+/// not.
+fn searchOnce(nfa: *const Nfa, d: *const Dfa, c: *Cache, input: Input, splits: bool, pre: ?*const Prefilter, cols: ?Columns) Error!?usize {
     if (input.span.start > input.span.end) return null;
     const anchored = input.anchored or nfa.start_anchored == nfa.start_unanchored;
     const lanes = if (d.look) |l| l.lane_starts.len > 0 else false;
@@ -592,7 +609,8 @@ fn searchOnce(nfa: *const Nfa, d: *const Dfa, c: *Cache, input: Input, pre: ?*co
         s = if (t != unknown) t else try next(nfa, d, c, s, byte, col);
         if (c.recs[s].match) {
             found = at;
-            if (input.earliest) return at;
+            // One inside a code point is no match, and says nothing of those started before it.
+            if (input.earliest and (!splits or pikevm.isBoundary(input.haystack, at))) return at;
         }
     }
     if (s == dead or (d.look != null and !c.recs[s].alive)) return found;

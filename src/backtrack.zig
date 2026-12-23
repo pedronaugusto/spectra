@@ -92,26 +92,13 @@ pub const Cache = struct {
 
 /// The leftmost-first match in `input`: where it ends, with as many slots as `slots` holds
 /// written, as the PikeVM's `search`. In UTF-8 an empty match that would split a code point is
-/// passed over for the next one. The span is at most `Sizes.longest` bytes: the caller's
-/// contract.
+/// passed over for the next one: its path fails there, once for every start. The span is at most
+/// `Sizes.longest` bytes: the caller's contract.
 pub fn search(nfa: *const Nfa, c: *Cache, input: Input, slots: []?usize) Error!?usize {
     aegis.assert.invariant(c.threads == nfa.states.len * pikevm.lanes(nfa), "a cache searches the automaton it was made for");
     aegis.assert.invariant(input.span.start <= input.span.end and input.span.end <= input.haystack.len, "a span lies in its haystack");
     aegis.assert.invariant((input.span.len() + 1) * c.threads <= c.visited.len * @bitSizeOf(usize), "a span is no longer than the bits hold");
     c.explored = 0;
-    var end = try searchOnce(nfa, c, input, slots) orelse return null;
-    if (!(nfa.utf8 and nfa.empty_ok)) return end;
-    var again = input;
-    while (!pikevm.isBoundary(input.haystack, end)) {
-        if (input.anchored) return null;
-        again.span.start += 1;
-        end = try searchOnce(nfa, c, again, slots) orelse return null;
-    }
-    return end;
-}
-
-fn searchOnce(nfa: *const Nfa, c: *Cache, input: Input, slots: []?usize) Error!?usize {
-    if (input.span.start > input.span.end) return null;
     const width = input.span.len() + 1;
     const bits = c.threads * width;
     @memset(c.visited[0 .. bits / @bitSizeOf(usize) + @intFromBool(bits % @bitSizeOf(usize) != 0)], 0);
@@ -204,7 +191,10 @@ fn from(nfa: *const Nfa, c: *Cache, input: Input, width: usize, start: usize, sl
                         },
                         .check => aegis.assert.never("the backtracker is given no automaton with lookaround"),
                         .fail => break,
-                        .match => return pos,
+                        .match => {
+                            if (nfa.utf8 and nfa.empty_ok and !pikevm.isBoundary(h, pos)) break;
+                            return pos;
+                        },
                     }
                 }
             },

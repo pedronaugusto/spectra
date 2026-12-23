@@ -49,6 +49,9 @@ follow [Semantic Versioning](https://semver.org/).
 - In an ECMAScript template, `$<name>` is the group that took part where several alternatives give one of that name
   (`(?<y>a)|(?<y>b)`).
 - An anchored search for a literal reads at most the literal's length, not on to where the literal is next.
+- A pattern that matches empty inside code points (`\B` under ECMAScript over text past ASCII) is searched in time
+  linear in the haystack: such a match is passed over within the scan.
+- `isMatch` finds a match begun before an empty one inside a code point (`\u00e9a|\B` over `a\u00e9a`), as `find` does.
 
 ## [0.1.1] - 2026-12-20
 

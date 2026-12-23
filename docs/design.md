@@ -347,7 +347,9 @@ loses the engine the limit governs, and never runs slowly. The defaults (`Limits
 
 Linear time holds because of these limits. The PikeVM and the backtracker visit each (state,
 position) at most once. The lazy DFAs give up to the PikeVM when their store churns. The prefilters
-only skip. The reverse strategies never rescan.
+only skip. The reverse strategies never rescan. In UTF-8 an empty match inside a code point is
+passed over within the scan by the PikeVM and the backtracker. The lazy DFA starts again past it,
+and gives up to the PikeVM rather than read a byte a third time.
 
 Iterating every match is linear where each search stops near its match. It is quadratic where a
 preferred branch outlives the matches it does not take (`\w+X|\w` over word bytes with no `X`), as
