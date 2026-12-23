@@ -260,7 +260,7 @@ pub fn ecmaCanonicalize(unit: u21) u21 {
     var buffer: [16]u8 = undefined;
     var w: std.Io.Writer = .fixed(&buffer);
     // A full uppercase mapping is at most three code points: twelve bytes.
-    case.write(.upper, bytes[0..n], &w, .{}) catch aegis.assert.never("a code point's uppercase fits sixteen bytes");
+    case.write(&w, .upper, bytes[0..n], .{}) catch aegis.assert.never("a code point's uppercase fits sixteen bytes");
     const upper = w.buffered();
     const length = std.unicode.utf8ByteSequenceLength(upper[0]) catch aegis.assert.never("xenoglyph writes UTF-8");
     if (length != upper.len) return unit;
