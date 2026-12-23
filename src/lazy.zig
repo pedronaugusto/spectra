@@ -929,55 +929,71 @@ pub const Combined = struct {
 };
 
 /// `main` with the lanes of every lookaround `p` streams in the scan of `of` (a lookaround's row,
-/// or null for the main expression), read the way `scan` says.
+/// or null for the main expression), read the way `scan` says. Each slice is allocated once, at
+/// its length: what it takes of a charged allocator is what it holds.
 pub fn combine(gpa: Allocator, main: *const Nfa, p: *const oracle.Plan, of: ?u32, scan: oracle.Scan) Allocator.Error!Combined {
-    var states: std.ArrayList(Nfa.State) = .empty;
-    defer states.deinit(gpa);
-    var transitions: std.ArrayList(Nfa.Transition) = .empty;
-    defer transitions.deinit(gpa);
-    var alternatives: std.ArrayList(Nfa.StateId) = .empty;
-    defer alternatives.deinit(gpa);
     const lane_match = try gpa.alloc(?Nfa.StateId, p.rows.len);
     errdefer gpa.free(lane_match);
     @memset(lane_match, null);
-    var starts: std.ArrayList(Nfa.StateId) = .empty;
-    errdefer starts.deinit(gpa);
+    const lowest: usize = if (of) |r| r + 1 else 0;
+    var lanes: usize = 0;
+    var sizes: struct { states: usize, transitions: usize, alternatives: usize } = .{ .states = main.states.len, .transitions = main.transitions.len, .alternatives = main.alternatives.len };
+    for (p.rows[lowest..], lowest..) |*r, i| if (isLane(p, i, of, scan)) {
+        lanes += 1;
+        sizes.states += r.nfa.states.len;
+        sizes.transitions += r.nfa.transitions.len;
+        sizes.alternatives += r.nfa.alternatives.len;
+    };
+    const out_states = try gpa.alloc(Nfa.State, sizes.states);
+    errdefer gpa.free(out_states);
+    const out_trans = try gpa.alloc(Nfa.Transition, sizes.transitions);
+    errdefer gpa.free(out_trans);
+    const out_alts = try gpa.alloc(Nfa.StateId, sizes.alternatives);
+    errdefer gpa.free(out_alts);
+    const lane_starts = try gpa.alloc(Nfa.StateId, lanes);
+    errdefer gpa.free(lane_starts);
+    var states: std.ArrayList(Nfa.State) = .initBuffer(out_states);
+    var transitions: std.ArrayList(Nfa.Transition) = .initBuffer(out_trans);
+    var alternatives: std.ArrayList(Nfa.StateId) = .initBuffer(out_alts);
+    var starts: std.ArrayList(Nfa.StateId) = .initBuffer(lane_starts);
     var looks = main.looks;
-    try append(gpa, &states, &transitions, &alternatives, main, null);
+    append(&states, &transitions, &alternatives, main, null);
     // Deepest first: an inner lane's accept settles before an outer one's check reads it.
     var row = p.rows.len;
-    const lowest: usize = if (of) |r| r + 1 else 0;
     while (row > lowest) {
         row -= 1;
-        if (p.rows[row].scan != scan or !p.streamedIn(@intCast(row), of)) continue;
+        if (!isLane(p, row, of, scan)) continue;
         const lane = &p.rows[row].nfa;
         const shift: u32 = @intCast(states.items.len);
-        try append(gpa, &states, &transitions, &alternatives, lane, @intCast(row));
+        append(&states, &transitions, &alternatives, lane, @intCast(row));
         const moved: Shift = .{ .by = shift, .len = states.items.len };
-        try starts.append(gpa, moved.id(lane.start_unanchored));
+        starts.appendAssumeCapacity(moved.id(lane.start_unanchored));
         for (lane.states, 0..) |st, i| if (st == .match) {
             lane_match[row] = moved.id(lane.stateAt(@intCast(i)));
         };
         looks = looks.unionWith(lane.looks);
     }
+    aegis.assert.invariant(states.items.len == out_states.len and starts.items.len == lane_starts.len, "every lane counted is appended");
     // The stored rows any check reads, in the order first met: the column's bits.
     const column_bit = try gpa.alloc(?u3, p.rows.len);
     errdefer gpa.free(column_bit);
     @memset(column_bit, null);
-    var column_rows: std.ArrayList(u32) = .empty;
-    errdefer column_rows.deinit(gpa);
+    var column_buffer: [4]u32 = undefined;
+    var columns: std.ArrayList(u32) = .initBuffer(&column_buffer);
     var too_many = false;
-    for (states.items) |st| switch (st) {
+    for (out_states) |st| switch (st) {
         .check => |k| if (p.rows[k.row].slot != null and column_bit[k.row] == null) {
-            if (column_rows.items.len == 4) {
+            if (columns.items.len == column_buffer.len) {
                 too_many = true;
                 continue;
             }
-            column_bit[k.row] = @intCast(column_rows.items.len);
-            try column_rows.append(gpa, k.row);
+            column_bit[k.row] = @intCast(columns.items.len);
+            columns.appendAssumeCapacity(k.row);
         },
         else => {},
     };
+    const column_rows = try gpa.dupe(u32, columns.items);
+    errdefer gpa.free(column_rows);
     const names = try gpa.dupe(?[]const u8, main.names);
     errdefer gpa.free(names);
     const name_bytes = try gpa.dupe(u8, main.name_bytes);
@@ -987,14 +1003,6 @@ pub fn combine(gpa: Allocator, main: *const Nfa, p: *const oracle.Plan, of: ?u32
         const at = @intFromPtr(name.ptr) - @intFromPtr(main.name_bytes.ptr);
         n.* = name_bytes[at..][0..name.len];
     };
-    const out_states = try states.toOwnedSlice(gpa);
-    errdefer gpa.free(out_states);
-    const out_trans = try transitions.toOwnedSlice(gpa);
-    errdefer gpa.free(out_trans);
-    const out_alts = try alternatives.toOwnedSlice(gpa);
-    errdefer gpa.free(out_alts);
-    const lane_starts = try starts.toOwnedSlice(gpa);
-    errdefer gpa.free(lane_starts);
     return .{
         .nfa = .{
             .states = out_states,
@@ -1015,10 +1023,15 @@ pub fn combine(gpa: Allocator, main: *const Nfa, p: *const oracle.Plan, of: ?u32
         .lane_starts = lane_starts,
         .lane_match = lane_match,
         .column_bit = column_bit,
-        .column_rows = try column_rows.toOwnedSlice(gpa),
+        .column_rows = column_rows,
         .too_many_columns = too_many,
         .main_states = @intCast(main.states.len),
     };
+}
+
+/// Whether lookaround `row` is a lane of the scan of `of`: streamed in it, and read its way.
+fn isLane(p: *const oracle.Plan, row: usize, of: ?u32, scan: oracle.Scan) bool {
+    return p.rows[row].scan == scan and p.streamedIn(@intCast(row), of);
 }
 
 /// The smallest store `buildLook` accepts for `nfa`: room for the fewest states a search needs,
@@ -1077,15 +1090,15 @@ const Shift = struct {
 };
 
 /// Appends `nfa`'s states, each id moved past those already there; with `lane`, its match
-/// becomes that lookaround's accept (`1 + lane`).
-fn append(gpa: Allocator, states: *std.ArrayList(Nfa.State), transitions: *std.ArrayList(Nfa.Transition), alternatives: *std.ArrayList(Nfa.StateId), nfa: *const Nfa, lane: ?u32) Allocator.Error!void {
+/// becomes that lookaround's accept (`1 + lane`). The lists have the room: `combine` sized them.
+fn append(states: *std.ArrayList(Nfa.State), transitions: *std.ArrayList(Nfa.Transition), alternatives: *std.ArrayList(Nfa.StateId), nfa: *const Nfa, lane: ?u32) void {
     const shift: u32 = @intCast(states.items.len);
     const t_shift: u32 = @intCast(transitions.items.len);
     const a_shift: u32 = @intCast(alternatives.items.len);
     const m: Shift = .{ .by = shift, .len = shift + nfa.states.len };
-    for (nfa.transitions) |t| try transitions.append(gpa, .{ .lo = t.lo, .hi = t.hi, .next = m.id(t.next) });
-    for (nfa.alternatives) |x| try alternatives.append(gpa, m.id(x));
-    for (nfa.states) |st| try states.append(gpa, switch (st) {
+    for (nfa.transitions) |t| transitions.appendAssumeCapacity(.{ .lo = t.lo, .hi = t.hi, .next = m.id(t.next) });
+    for (nfa.alternatives) |x| alternatives.appendAssumeCapacity(m.id(x));
+    for (nfa.states) |st| states.appendAssumeCapacity(switch (st) {
         .byte_range => |t| .{ .byte_range = .{ .lo = t.lo, .hi = t.hi, .next = m.id(t.next) } },
         .sparse => |slice| .{ .sparse = .{ .start = slice.start + t_shift, .len = slice.len } },
         .look => |l| .{ .look = .{ .look = l.look, .next = m.id(l.next) } },

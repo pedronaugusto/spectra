@@ -7,7 +7,9 @@ pattern: aegis.units.Bytes(u32) = .literal("64KiB"),
 nesting: aegis.int.Ranged(u16, 1, 1024) = .literal(250),
 /// The largest bound of a counted repetition (`{n,m}`).
 repetition: aegis.int.Ranged(u32, 1, 100_000) = .literal(1000),
-/// The largest automaton.
+/// The largest automaton; a pattern with lookaround makes several, and they are bounded together.
+/// The sets translation makes, and the literals extracted for prefilters, are bounded by it too,
+/// each on their own.
 nfa: aegis.units.Bytes(usize) = .literal("10MiB"),
 /// The most memory one `Cache` holds, every engine's within it: what each search of the
 /// pattern keeps, sized once to the automaton (the PikeVM's thread sets and their capture

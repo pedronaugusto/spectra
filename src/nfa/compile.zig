@@ -13,7 +13,8 @@
 //! the copies a repetition makes among them, so neither the memory nor the work outgrows what
 //! the limit implies: past it the pattern is refused (`TooLarge`, `nfa_too_large`). What the
 //! pattern's own shape needs (a stack, a property per node) is linear in the HIR. The automaton
-//! is charged apart from the sets translation made; both are bounded by the same limit.
+//! is charged apart from the sets translation made; both are bounded by the same limit. The automata
+//! of a pattern with lookaround share one charge (`compileWithin`).
 //!
 //! In ECMAScript (`Options.ecma`) a repetition means what ECMA-262's RepeatMatcher says, chosen
 //! in one place (`Repeats`): each iteration of a quantified atom that holds groups starts by
@@ -116,6 +117,16 @@ pub fn compileCounted(gpa: Allocator, hir: *const Hir, options: Options, diagnos
         error.Unsupported => return refuse(diagnostics, options.span, .unsupported_lookaround, error.Unsupported),
     };
     return c.b.finish(gpa, c.scratch, starts, if (c.captures) hir else null, options.utf8, 1);
+}
+
+/// `compile`, charged to `charged`, which the automata of one pattern share: `TooLarge` past what
+/// is left of it. The automaton is of `charged.child`'s memory.
+pub fn compileWithin(charged: *Charged, hir: *const Hir, options: Options, diagnostics: ?*Diagnostics) Error!Nfa {
+    var within = options;
+    within.limits.nfa = .fromRaw(charged.left);
+    var spent: usize = 0;
+    defer charged.left -= spent;
+    return compileCounted(charged.child, hir, within, diagnostics, &spent);
 }
 
 /// The automaton of a set: each pattern's match in its own match state (`.match` its index),

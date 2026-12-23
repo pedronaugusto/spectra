@@ -38,6 +38,7 @@ const compile_mod = @import("nfa/compile.zig");
 const look_zig = @import("nfa/look.zig");
 const SparseSet = @import("SparseSet.zig");
 const Limits = @import("Limits.zig");
+const Charged = @import("Charged.zig");
 const Diagnostics = @import("syntax/diagnostic.zig").Diagnostics;
 const Ast = @import("syntax/Ast.zig");
 
@@ -129,10 +130,23 @@ fn assign(rows: []Row, layout: Layout) u32 {
     return stored;
 }
 
-/// Each lookaround's automaton, from the pattern's HIR, and which rows are stored. Each automaton
-/// is charged to `Limits.nfa` on its own, as a pattern is.
+/// Each lookaround's automaton, from the pattern's HIR, and which rows are stored. The automata
+/// are charged to `Limits.nfa` together.
 pub fn plan(gpa: Allocator, hir: *const Hir, options: PlanOptions, diagnostics: ?*Diagnostics) compile_mod.Error!Plan {
-    const rows = try gpa.alloc(Row, hir.lookarounds);
+    var charged: Charged = .{ .child = gpa, .left = options.limits.nfa.raw() };
+    return planWithin(&charged, hir, options, diagnostics) catch |err| {
+        if (err != error.OutOfMemory or !charged.over) return err;
+        if (diagnostics) |d| d.* = .{ .span = options.span, .reason = .nfa_too_large };
+        return error.TooLarge;
+    };
+}
+
+/// `plan`, charged to `charged` with the rest of the pattern's automata: out of memory with
+/// `charged.over` where the rows themselves pass what is left of it. The plan is of
+/// `charged.child`'s memory.
+pub fn planWithin(charged: *Charged, hir: *const Hir, options: PlanOptions, diagnostics: ?*Diagnostics) compile_mod.Error!Plan {
+    const gpa = charged.child;
+    const rows = try charged.allocator().alloc(Row, hir.lookarounds);
     errdefer gpa.free(rows);
     // Each lookaround's parent: the nearest lookaround around it, found by walking down from
     // each body (children come before parents in the nodes, so a pass from the end finds every
@@ -177,7 +191,7 @@ pub fn plan(gpa: Allocator, hir: *const Hir, options: PlanOptions, diagnostics: 
                 .behind => .forward,
                 .ahead => .backward,
             };
-            const nfa = try compile_mod.compile(gpa, &body, .{
+            const nfa = try compile_mod.compileWithin(charged, &body, .{
                 .limits = options.limits,
                 .utf8 = options.utf8,
                 .span = options.span,

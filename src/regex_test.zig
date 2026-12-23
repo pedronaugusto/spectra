@@ -1076,6 +1076,10 @@ test "a compile holds a small multiple of its limits, whatever the pattern's lit
         .{ .pattern = try std.mem.concat(a, u8, &.{ "[a-e][a-e][a-j]", try repeatText(a, "^", 65_500) }) },
         .{ .pattern = try std.mem.concat(a, u8, &.{ "[a-e][a-e][a-j]", try repeatText(a, "(?:)?", 13_000) }) },
         .{ .pattern = try std.mem.concat(a, u8, &.{ "\\w", try repeatText(a, "^", 65_500), "[a-e][a-e][a-j]" }) },
+        // Lookarounds each within the limit alone, and many small ones: every automaton of the
+        // pattern, with the tables beside them, is within it together.
+        .{ .pattern = try repeatText(a, "(?=(?:a{999}){150})", 50), .syntax = ecma },
+        .{ .pattern = try repeatText(a, "(?=)", 8192), .syntax = ecma },
     }) |case| {
         var capped: Capped = .{ .child = gpa, .limit = cap };
         if (Regex.compile(capped.allocator(), case.pattern, .{ .syntax = case.syntax })) |compiled_re| {
@@ -1084,6 +1088,15 @@ test "a compile holds a small multiple of its limits, whatever the pattern's lit
         } else |err| try expect.equal(error.TooLarge, err);
         try expect.equal(0, capped.held);
     }
+}
+
+test "a pattern's lookarounds are charged to Limits.nfa together" {
+    const one = "(?<=(?:a{999}){20}b)";
+    var alone = try compiled(one, ecma);
+    alone.deinit();
+    var diagnostics: Regex.Diagnostics = .{};
+    try expect.failure(error.TooLarge, Regex.compile(gpa, one ** 12, .{ .syntax = ecma, .diagnostics = &diagnostics }));
+    try expect.equal(.nfa_too_large, diagnostics.reason);
 }
 
 fn anySuffixed(_: void, case: *shakedown.Case) !void {

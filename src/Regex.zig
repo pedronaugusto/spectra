@@ -224,19 +224,34 @@ pub fn compile(gpa: Allocator, pattern: []const u8, options: Options) CompileErr
 }
 
 /// A pattern with lookaround: the main automaton with `check` states, on the PikeVM alone, the
-/// oracle's plans, and each positive lookaround's body with its groups (`Look`).
+/// oracle's plans, and each positive lookaround's body with its groups (`Look`). Every automaton
+/// it keeps, and their tables, are charged to `Limits.nfa` together: a pattern makes several for
+/// each lookaround.
 fn compileLookaround(gpa: Allocator, arena: Allocator, hir: *const Hir, options: Options, whole: Ast.Span) CompileError!Regex {
+    var charged: Charged = .{ .child = gpa, .left = options.limits.nfa.raw() };
+    return lookaroundWithin(&charged, arena, hir, options, whole) catch |err| {
+        if (err != error.OutOfMemory or !charged.over) return err;
+        if (options.diagnostics) |d| d.* = .{ .span = whole, .reason = .nfa_too_large };
+        return error.TooLarge;
+    };
+}
+
+/// `compileLookaround`, out of memory with `charged.over` where a table passes the charge. What it
+/// allocates is of `charged.child`'s memory, which frees it.
+fn lookaroundWithin(charged: *Charged, arena: Allocator, hir: *const Hir, options: Options, whole: Ast.Span) CompileError!Regex {
+    const gpa = charged.child;
+    const a = charged.allocator();
     const ecma = options.syntax.dialect == .ecmascript;
-    var nfa = try compile_mod.compile(gpa, hir, .{ .limits = options.limits, .utf8 = options.syntax.utf8, .span = whole, .ecma = ecma, .lookaround = true }, options.diagnostics);
+    var nfa = try compile_mod.compileWithin(charged, hir, .{ .limits = options.limits, .utf8 = options.syntax.utf8, .span = whole, .ecma = ecma, .lookaround = true }, options.diagnostics);
     errdefer nfa.deinit(gpa);
     const plan_options: oracle.PlanOptions = .{ .limits = options.limits, .utf8 = options.syntax.utf8, .span = whole };
     var search_options = plan_options;
     search_options.layout = .{ .store_nested = true };
-    var search = try oracle.plan(gpa, hir, search_options, options.diagnostics);
+    var search = try oracle.planWithin(charged, hir, search_options, options.diagnostics);
     errdefer search.deinit(gpa);
-    var stream = try search.view(gpa, .{ .main = .forward, .store_nested = true });
+    var stream = try search.view(a, .{ .main = .forward, .store_nested = true });
     errdefer stream.deinit(gpa);
-    const bodies = try bodiesOf(gpa, arena, hir, options, whole);
+    const bodies = try bodiesOf(charged, arena, hir, options, whole);
     errdefer {
         for (bodies) |*b| if (b.*) |*body| body.nfa.deinit(gpa);
         gpa.free(bodies);
@@ -250,19 +265,19 @@ fn compileLookaround(gpa: Allocator, arena: Allocator, hir: *const Hir, options:
         .forward => behind += 1,
     };
     const scan: oracle.Scan = if (ahead > behind) .backward else .forward;
-    var match = try search.view(gpa, .{ .main = scan });
+    var match = try search.view(a, .{ .main = scan });
     errdefer match.deinit(gpa);
-    var match_nfa = try compile_mod.compile(gpa, hir, .{ .limits = options.limits, .utf8 = options.syntax.utf8, .span = whole, .strings = true, .lookaround = true, .reverse = scan == .backward, .reverse_unanchored = scan == .backward }, options.diagnostics);
+    var match_nfa = try compile_mod.compileWithin(charged, hir, .{ .limits = options.limits, .utf8 = options.syntax.utf8, .span = whole, .strings = true, .lookaround = true, .reverse = scan == .backward, .reverse_unanchored = scan == .backward }, options.diagnostics);
     errdefer match_nfa.deinit(gpa);
-    var stream_combined = try lazy.combine(gpa, &nfa, &stream, null, .forward);
+    var stream_combined = try lazy.combine(a, &nfa, &stream, null, .forward);
     errdefer stream_combined.deinit(gpa);
-    var search_combined = try lazy.combine(gpa, &nfa, &search, null, .forward);
+    var search_combined = try lazy.combine(a, &nfa, &search, null, .forward);
     errdefer search_combined.deinit(gpa);
     const lazy_bytes = options.limits.lazy_dfa;
     const stream_dfa = if (stream_combined.too_many_columns) null else lazy.buildLook(&stream_combined.nfa, lazy_bytes.raw(), .forward, .leftmost_first, stream_combined.info());
     const search_dfa = if (search_combined.too_many_columns) null else lazy.buildLook(&search_combined.nfa, lazy_bytes.raw(), .forward, .leftmost_first, search_combined.info());
     // Each row's scan on a share of the store; `isMatch`'s on a store of its own.
-    const row_dfas = try gpa.alloc(?Look.Scanner, search.rows.len);
+    const row_dfas = try a.alloc(?Look.Scanner, search.rows.len);
     @memset(row_dfas, null);
     errdefer {
         for (row_dfas) |*r| if (r.*) |*sc| sc.combined.deinit(gpa);
@@ -270,11 +285,11 @@ fn compileLookaround(gpa: Allocator, arena: Allocator, hir: *const Hir, options:
     }
     const share = lazy_bytes.divTrunc(search.rows.len + 1) catch aegis.assert.never("one more than the rows is no zero");
     for (search.rows, row_dfas, 0..) |r, *out, i| {
-        var combined = try lazy.combine(gpa, &r.nfa, &search, @intCast(i), r.scan);
+        var combined = try lazy.combine(a, &r.nfa, &search, @intCast(i), r.scan);
         errdefer combined.deinit(gpa);
         out.* = .{ .combined = combined, .dfa = scannerDfa(&combined, share.raw(), r.scan) };
     }
-    var match_combined = try lazy.combine(gpa, &match_nfa, &match, null, scan);
+    var match_combined = try lazy.combine(a, &match_nfa, &match, null, scan);
     errdefer match_combined.deinit(gpa);
     const match_dfa: Look.Scanner = .{ .combined = match_combined, .dfa = scannerDfa(&match_combined, lazy_bytes.raw(), scan) };
     const look: Look = .{
@@ -311,8 +326,9 @@ fn scannerDfa(combined: *const lazy.Combined, capacity: usize, scan: oracle.Scan
 
 /// Each positive lookaround holding groups, by number: its body's automaton with its groups,
 /// read its way, and the slots its groups take (`Look.Body`).
-fn bodiesOf(gpa: Allocator, arena: Allocator, hir: *const Hir, options: Options, whole: Ast.Span) CompileError![]?Look.Body {
-    const bodies = try gpa.alloc(?Look.Body, hir.lookarounds);
+fn bodiesOf(charged: *Charged, arena: Allocator, hir: *const Hir, options: Options, whole: Ast.Span) CompileError![]?Look.Body {
+    const gpa = charged.child;
+    const bodies = try charged.allocator().alloc(?Look.Body, hir.lookarounds);
     @memset(bodies, null);
     errdefer {
         for (bodies) |*b| if (b.*) |*body| body.nfa.deinit(gpa);
@@ -326,7 +342,7 @@ fn bodiesOf(gpa: Allocator, arena: Allocator, hir: *const Hir, options: Options,
             var body = hir.*;
             body.root = la.sub;
             const scan: oracle.Scan = if (la.kind == .ahead) .forward else .backward;
-            const nfa = try compile_mod.compile(gpa, &body, .{
+            const nfa = try compile_mod.compileWithin(charged, &body, .{
                 .limits = options.limits,
                 .utf8 = options.syntax.utf8,
                 .span = whole,

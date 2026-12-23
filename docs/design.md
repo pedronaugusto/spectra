@@ -334,7 +334,8 @@ loses the engine the limit governs, and never runs slowly. The defaults (`Limits
 - `pattern` 64 KiB: the pattern's length;
 - `nesting` 250: groups, and classes in classes;
 - `repetition` 1000: the largest `{n,m}` bound;
-- `nfa` 10 MiB: the HIR's sets and the automaton;
+- `nfa` 10 MiB: the HIR's sets; the automaton, or with lookaround every automaton the pattern keeps
+  and the tables beside them, together; and the literals extracted, past which it goes without;
 - `cache` 32 MiB: everything one `Cache` holds, a match's groups among it, refused at compile
   (`cache_too_large`);
 - `lazy_dfa` 2 MiB: each lazy DFA's store, within `cache`; too small, and there is no lazy DFA;
