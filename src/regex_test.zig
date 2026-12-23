@@ -115,6 +115,42 @@ test "every match in turn, anchored: each starts where the last ended, or the on
     }
 }
 
+test "every match in turn, anchored: the one after an empty match starts a whole character on" {
+    for ([_]Syntax{ .{}, ecma }) |syntax| {
+        var re = try compiled("(a*)", syntax);
+        defer re.deinit();
+        var cache = try re.cache(gpa);
+        defer cache.deinit();
+        // One, two, three and four bytes on.
+        for ([_][]const u8{ "b", "\u{e9}", "\u{2603}", "\u{1f600}" }) |character| {
+            var buffer: [8]u8 = undefined;
+            const haystack = try std.fmt.bufPrint(&buffer, "{s}a", .{character});
+            const first: Regex.Span = .{ .start = 0, .end = 0 };
+            const second: Regex.Span = .{ .start = character.len, .end = haystack.len };
+            var spans = re.findAll(&cache, haystack, .{ .anchored = .start });
+            try expect.equal(@as(?Regex.Span, first), try spans.next());
+            try expect.equal(@as(?Regex.Span, second), try spans.next());
+            var groups = re.findAll(&cache, haystack, .{ .anchored = .start });
+            try expect.equal(@as(?Regex.Span, first), (try groups.nextCaptures()).?[1]);
+            try expect.equal(@as(?Regex.Span, second), (try groups.nextCaptures()).?[1]);
+            // A span that ends inside the character holds no match past the first.
+            if (character.len == 1) continue;
+            var cut = re.findAll(&cache, haystack, .{ .span = .{ .start = 0, .end = 1 }, .anchored = .start });
+            try expect.equal(@as(?Regex.Span, first), try cut.next());
+            try expect.equal(null, try cut.next());
+        }
+    }
+    // Where the haystack is bytes, a character is a byte.
+    var bytes = try compiled("a*", .{ .utf8 = false });
+    defer bytes.deinit();
+    var cache = try bytes.cache(gpa);
+    defer cache.deinit();
+    var each = bytes.findAll(&cache, "\u{e9}a", .{ .anchored = .start });
+    for ([_]Regex.Span{ .{ .start = 0, .end = 0 }, .{ .start = 1, .end = 1 }, .{ .start = 2, .end = 3 } }) |want| {
+        try expect.equal(@as(?Regex.Span, want), try each.next());
+    }
+}
+
 test "an anchored search for a literal reads the literal's length, whatever follows" {
     const haystack = try gpa.alloc(u8, 1 << 20);
     defer gpa.free(haystack);

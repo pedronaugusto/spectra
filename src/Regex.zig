@@ -1242,8 +1242,8 @@ pub const Matches = struct {
         if (m.input.span.start > m.input.span.end) return null;
         var found = m.re.findSpan(m.cache, m.input) orelse return null;
         if (m.re.dialect == .rust and found.start == found.end and m.last_end == found.end) {
-            if (m.input.span.start >= m.input.span.end) return null;
-            m.input.span.start += 1;
+            m.input.span.start = m.characterPast(found.end);
+            if (m.input.span.start > m.input.span.end) return null;
             found = m.re.findSpan(m.cache, m.input) orelse return null;
         }
         m.moveOn(found);
@@ -1251,13 +1251,23 @@ pub const Matches = struct {
     }
 
     /// Where the next search starts: at the match's end; in ECMAScript one character past an
-    /// empty match (AdvanceStringIndex; in UTF-8 the search passes over the rest of a code
-    /// point's encoding). A match that covers the span is the only one: the next search starts
-    /// past the span, where there is none.
+    /// empty match (AdvanceStringIndex). A match that covers the span is the only one: the next
+    /// search starts past the span, where there is none.
     fn moveOn(m: *Matches, found: Span) void {
         const past = m.input.whole or (m.re.dialect == .ecmascript and found.start == found.end);
-        m.input.span.start = if (past) found.end + 1 else found.end;
+        m.input.span.start = if (past) m.characterPast(found.end) else found.end;
         m.last_end = found.end;
+    }
+
+    /// The position one character past `at`: a byte, and in UTF-8 the rest of a code point's
+    /// encoding with it, since an anchored search from inside one finds nothing. Past the span
+    /// where `at` is its end.
+    fn characterPast(m: *const Matches, at: usize) usize {
+        var past = at + 1;
+        if (m.re.nfa.utf8) while (past < m.input.haystack.len and !pikevm.isBoundary(m.input.haystack, past)) {
+            past += 1;
+        };
+        return past;
     }
 
     /// The groups of the next match, the one `next` finds. They live in the cache until the
@@ -1269,8 +1279,8 @@ pub const Matches = struct {
         var groups = m.re.capturesOf(m.cache, m.input) orelse return null;
         const found = groups[0].?;
         if (m.re.dialect == .rust and found.start == found.end and m.last_end == found.end) {
-            if (m.input.span.start >= m.input.span.end) return null;
-            m.input.span.start += 1;
+            m.input.span.start = m.characterPast(found.end);
+            if (m.input.span.start > m.input.span.end) return null;
             groups = m.re.capturesOf(m.cache, m.input) orelse return null;
         }
         m.moveOn(groups[0].?);
