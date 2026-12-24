@@ -214,7 +214,8 @@ uses them as follows:
 **Memory.** Stored rows take one bit per row per position, within `Limits.oracle`. A haystack past
 it is refused before a byte is read (`error.HaystackTooLong`). Rows are never rebuilt in pieces, and
 no search falls back to a slower path. `Regex.longestHaystack(search)` gives the limit for each kind
-of search, and null where that search stores nothing.
+of search, and null where that search stores nothing. A stored row has one word at the least,
+whatever the limit, so the length it gives is always one that the search takes.
 
 **One error set for every pattern.** Every search (`isMatch`, `find`, `captures`, `Matches.next`,
 `nextCaptures`, `Splits.next`) returns `SearchError`, for every pattern. Each search's doc says the

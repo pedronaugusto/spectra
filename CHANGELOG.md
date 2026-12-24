@@ -86,6 +86,8 @@ follow [Semantic Versioning](https://semver.org/).
 - `Set.compile` holds no more for many patterns than for one: their classes are charged to `Limits.nfa` together, and
   what each pattern's translation needs on the way is freed before the next. A set whose classes pass it is refused
   (`nfa_too_large`, naming no pattern) before its automaton is built.
+- `Regex.longestHaystack` is a length its search takes under any `Limits.oracle`: each stored row has a word at the
+  least, where a limit under a word a row said 0 and refused the empty haystack.
 - Parsing takes time linear in the pattern where a Rust class holds many `[:` that begin no `[:alpha:]`, and where a
   pattern of either dialect names many groups.
 

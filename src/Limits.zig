@@ -34,7 +34,8 @@ onepass: aegis.units.Bytes(usize) = .literal("1MiB"),
 prefilter: aegis.units.Bytes(usize) = .literal("1MiB"),
 /// Lookaround's stored rows (oracle.zig) in each `Cache`, within `cache`: one bit per stored row
 /// per position of the haystack. A search whose rows would pass it is refused before it reads a
-/// byte (`error.HaystackTooLong`), and `Regex.longestHaystack` says the limit up front.
+/// byte (`error.HaystackTooLong`), and `Regex.longestHaystack` says the limit up front. Each stored
+/// row has a word at the least, whatever the limit, so an empty haystack is never refused.
 oracle: aegis.units.Bytes(usize) = .literal("2MiB"),
 /// The largest dense DFA built ahead.
 dense_dfa: aegis.units.Bytes(usize) = .literal("2MiB"),

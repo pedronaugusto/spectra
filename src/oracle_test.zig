@@ -88,9 +88,13 @@ test "rows are refused before a byte is read where they would pass the store" {
     var p = try oracle.plan(gpa, &hir, .{}, null);
     defer p.deinit(gpa);
     // Two rows of one word each: 64 positions, a haystack of 63 bytes.
-    var c = try oracle.Cache.init(gpa, &p, null, 2 * @sizeOf(usize));
+    const capacity = oracle.capacityOf(&p, 2 * @sizeOf(usize));
+    try expect.equal(2 * @sizeOf(usize), capacity);
+    var c = try oracle.Cache.init(gpa, &p, null, capacity);
     defer c.deinit(gpa);
-    try expect.equal(@as(?usize, @bitSizeOf(usize) - 1), c.longest(&p));
+    try expect.equal(@as(?usize, @bitSizeOf(usize) - 1), oracle.longestFor(&p, 2 * @sizeOf(usize)));
+    // Less than a word a row is a word a row.
+    try expect.equal(capacity, oracle.capacityOf(&p, 2 * @sizeOf(usize) - 1));
     const long: [@bitSizeOf(usize) - 1]u8 = @splat('a');
     try oracle.fill(&p, &c, &long);
     const longer: [@bitSizeOf(usize)]u8 = @splat('a');

@@ -1,4 +1,4 @@
-//! Lookaround through the public engine (spectra.md §3.1, the main expression's phase): find,
+//! Lookaround through the public engine (docs/design.md, Lookaround): find,
 //! captures, is-match and every match of patterns with lookarounds, against ECMA-262's own
 //! matcher (testing/ecma.zig), which evaluates each lookaround afresh wherever a path reaches it;
 //! the oracle's limit refused by name before a byte is read; zod's patterns.
@@ -157,6 +157,29 @@ test "a haystack whose rows pass Limits.oracle is refused by name, before a byte
     try testing.expect(try behind.isMatch(&bc, &longer, .{}));
     var it = behind.findAll(&bc, &longer, .{});
     try expect.failure(error.HaystackTooLong, it.next());
+}
+
+test "the longest haystack a search takes is one it searches, however small Limits.oracle" {
+    // One stored row, two, and two of which one is inside the other.
+    for ([_][]const u8{ "a(?=b)", "a(?=b)(?!c)", "a(?=b(?<!c))" }) |pattern| for ([_]usize{ 0, 1, @sizeOf(usize), 2 * @sizeOf(usize) - 1, 3 * @sizeOf(usize) }) |limit| {
+        errdefer std.debug.print("/{s}/ under {d} bytes\n", .{ pattern, limit });
+        var re = try Regex.compile(gpa, pattern, .{ .syntax = ecma, .limits = .{ .oracle = .fromRaw(limit) } });
+        defer re.deinit();
+        var c = try re.cache(gpa);
+        defer c.deinit();
+        try expect.equal(null, try re.find(&c, "", .{}));
+        const one = re.longestHaystack(.find).?;
+        const all = re.longestHaystack(.find_all).?;
+        const haystack = try gpa.alloc(u8, @max(one, all) + 1);
+        defer gpa.free(haystack);
+        @memset(haystack, 'a');
+        try expect.equal(null, try re.find(&c, haystack[0..one], .{}));
+        try expect.failure(error.HaystackTooLong, re.find(&c, haystack[0 .. one + 1], .{}));
+        var fits = re.findAll(&c, haystack[0..all], .{});
+        try expect.equal(null, try fits.next());
+        var past = re.findAll(&c, haystack[0 .. all + 1], .{});
+        try expect.failure(error.HaystackTooLong, past.next());
+    };
 }
 
 fn expectGroups(pattern: []const u8, haystack: []const u8, want: []const ?Regex.Span) !void {

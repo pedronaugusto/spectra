@@ -97,8 +97,8 @@ pub const Look = struct {
     match: oracle.Plan,
     match_nfa: Nfa,
     match_scan: oracle.Scan,
-    /// `Limits.oracle`: each store's capacity, where its plan stores rows.
-    capacity: usize,
+    /// `Limits.oracle`: what bounds each store, where its plan stores rows (`oracle.capacityOf`).
+    limit: usize,
     /// For each positive lookaround holding groups, by number, the automaton of its body with
     /// its groups, read its way (`backward` for a lookbehind): what rebuilds its groups from the
     /// position the main match last took it at. Null for the others.
@@ -136,15 +136,15 @@ pub const Look = struct {
     }
 
     fn searchCapacity(l: *const Look) usize {
-        return if (l.search.stored > 0) l.capacity else 0;
+        return oracle.capacityOf(&l.search, l.limit);
     }
 
     fn streamCapacity(l: *const Look) usize {
-        return if (l.stream.stored > 0) l.capacity else 0;
+        return oracle.capacityOf(&l.stream, l.limit);
     }
 
     fn matchCapacity(l: *const Look) usize {
-        return if (l.match.stored > 0) l.capacity else 0;
+        return oracle.capacityOf(&l.match, l.limit);
     }
 };
 
@@ -303,7 +303,7 @@ fn lookaroundWithin(charged: *Charged, hir: *const Hir, options: Options, whole:
         .match = match,
         .match_nfa = match_nfa,
         .match_scan = scan,
-        .capacity = options.limits.oracle.raw(),
+        .limit = options.limits.oracle.raw(),
         .bodies = bodies,
         .stream_combined = stream_combined,
         .stream_dfa = stream_dfa,
@@ -496,15 +496,16 @@ fn cacheBytesChecked(re: *const Regex) ?usize {
 }
 
 /// The longest haystack `search` takes on this pattern, or null where it takes any: where the
-/// pattern holds a lookaround that search stores rows for, what `Limits.oracle` holds.
+/// pattern holds a lookaround that search stores rows for, what `Limits.oracle` holds, a haystack
+/// of that length among them.
 /// `is_match` is `isMatch` with the default options; given a span or an anchor it stores what
 /// `find` does, so its limit is `find`'s.
 pub fn longestHaystack(re: *const Regex, search: Search) ?usize {
     const l = if (re.look) |*l| l else return null;
     return switch (search) {
-        .is_match => oracle.longestFor(&l.match, l.capacity),
-        .find, .captures => oracle.longestFor(&l.stream, l.capacity),
-        .find_all => oracle.longestFor(&l.search, l.capacity),
+        .is_match => oracle.longestFor(&l.match, l.limit),
+        .find, .captures => oracle.longestFor(&l.stream, l.limit),
+        .find_all => oracle.longestFor(&l.search, l.limit),
     };
 }
 

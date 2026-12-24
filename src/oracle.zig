@@ -237,8 +237,8 @@ pub const Cache = struct {
     /// States entered by the last `fill`, over every row.
     visited: u64 = 0,
 
-    /// A store of `capacity` bytes for the stored rows, a lane for each lookaround, and one for
-    /// `main` where a scan of the main expression runs on it (`isMatch`).
+    /// A store of `capacity` bytes for the stored rows (`capacityOf`), a lane for each lookaround,
+    /// and one for `main` where a scan of the main expression runs on it (`isMatch`).
     pub fn init(gpa: Allocator, p: *const Plan, main: ?*const Nfa, capacity: usize) Allocator.Error!Cache {
         const bits = try gpa.alloc(usize, capacity / @sizeOf(usize));
         errdefer gpa.free(bits);
@@ -318,13 +318,6 @@ pub const Cache = struct {
 
     fn set(c: *Cache, slot: u32, at: usize) void {
         c.bits[slot * c.stride + at / @bitSizeOf(usize)] |= @as(usize, 1) << @intCast(at % @bitSizeOf(usize));
-    }
-
-    /// The longest haystack whose stored rows for `p` fit: null where `p` stores none.
-    pub fn longest(c: *const Cache, p: *const Plan) ?usize {
-        if (p.stored == 0) return null;
-        const words = c.bits.len / p.stored;
-        return if (words == 0) null else words * @bitSizeOf(usize) - 1;
     }
 
     /// Whether lookaround `row` holds at `at`, stored or streamed: a streamed one only at the
@@ -423,12 +416,18 @@ pub fn counts(haystack: []const u8, at: usize, splits: bool) bool {
     return !splits or isBoundary(haystack, at);
 }
 
-/// The longest haystack whose stored rows for `p` fit `capacity` bytes: null where `p` stores
-/// none, so every haystack does.
-pub fn longestFor(p: *const Plan, capacity: usize) ?usize {
+/// The bytes `p`'s stored rows take under `limit`: none where it stores none, and a word for each
+/// row at least, so that a pattern which compiled searches some haystack, the empty one always.
+pub fn capacityOf(p: *const Plan, limit: usize) usize {
+    return if (p.stored == 0) 0 else @max(limit, @as(usize, p.stored) * @sizeOf(usize));
+}
+
+/// The longest haystack whose stored rows for `p` fit under `limit` (`capacityOf`): null where `p`
+/// stores none, so every haystack does.
+pub fn longestFor(p: *const Plan, limit: usize) ?usize {
     if (p.stored == 0) return null;
-    const words = capacity / @sizeOf(usize) / p.stored;
-    return if (words == 0) 0 else words * @bitSizeOf(usize) - 1;
+    const words = capacityOf(p, limit) / @sizeOf(usize) / p.stored;
+    return words *| @bitSizeOf(usize) - 1;
 }
 
 /// Whether a match may end at `at`, every engine's rule: the haystack's end, or a place no code
