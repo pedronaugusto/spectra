@@ -1,4 +1,4 @@
-//! Replace and split (spectra.md §4.3): each dialect's templates, the literal and call forms, the
+//! Replace and split: each dialect's templates, the literal and call forms, the
 //! limit's three meanings, each dialect's split, and every search after the first seeing the text
 //! before where it starts.
 const std = @import("std");
@@ -163,6 +163,63 @@ test "every search after the first sees the text before where it starts" {
     // `\b` in Rust's dialect: after the a, a b in the middle of a word is no word's start.
     try expectReplaced("-b", "\\bb|a", .{}, "ab", .{ .literal = "-" }, null);
     try expectPieces(&.{ "", "b" }, "\\bb|a", .{}, "ab", null);
+}
+
+/// The states the lookaround bodies of `pattern` entered for the last match of a replace over `n` digits.
+fn bodyWork(pattern: []const u8, with: Regex.Replacement, n: usize) !u64 {
+    var re = try Regex.compile(gpa, pattern, .{ .syntax = ecma });
+    defer re.deinit();
+    var c = try re.cache(gpa);
+    defer c.deinit();
+    const haystack = try gpa.alloc(u8, n);
+    defer gpa.free(haystack);
+    @memset(haystack, '1');
+    var out: std.Io.Writer.Discarding = .init(&.{});
+    try testing.expect(try re.replace(&c, &out.writer, haystack, with, .{ .limit = 1 }) == 1);
+    var work: u64 = 0;
+    for (c.look_bodies) |b| if (b) |body| {
+        work += body.pike.visited;
+    };
+    return work;
+}
+
+test "replace searches a lookaround's body again only for the groups its template names" {
+    // Each run may read to the haystack's end: one a match would make the replace quadratic.
+    try expect.equal(0, try bodyWork("(\\d)(?=(\\d*))", .{ .literal = "x" }, 1000));
+    try expect.equal(0, try bodyWork("(\\d)(?=(\\d*))", .{ .template = "$1,$&$`$$" }, 1000));
+    try expect.equal(0, try bodyWork("(?<d>\\d)(?=(\\d{3})+$)", .{ .template = "$<d>," }, 1000));
+    try testing.expect(try bodyWork("(\\d)(?=(\\d*))", .{ .template = "$2" }, 1000) > 1000);
+    try testing.expect(try bodyWork("(\\d)(?=(?<rest>\\d*))", .{ .template = "$<rest>" }, 1000) > 1000);
+
+    const t = struct {
+        fn t(s: []const u8) Regex.Replacement {
+            return .{ .template = s };
+        }
+    }.t;
+    try expectReplaced("1,234,567", "(\\d)(?=(\\d{3})+$)", ecma, "1234567", t("$1,"), null);
+    try expectReplaced("a<bc>b<c>c", "([ab])(?=(\\w*))", ecma, "abc", t("$1<$2>"), null);
+    // A group of an inner lookaround is found through the one around it, and the groups of one
+    // beside it are not wanted.
+    try expectReplaced("[c]bc", "a(?=(b)(?=(c)))(?=(b))", ecma, "abc", t("[$2]"), null);
+    try expectReplaced("[b]bc", "a(?=(b)(?=(c)))(?=(b))", ecma, "abc", t("[$3]"), null);
+    try expectReplaced("a[a]", "(?<=(a))b", ecma, "ab", t("[$1]"), null);
+    // A template that names groups after one that named none, on one cache; and a function's groups.
+    var re = try Regex.compile(gpa, "a(?=(b))", .{ .syntax = ecma });
+    defer re.deinit();
+    var c = try re.cache(gpa);
+    defer c.deinit();
+    const All = struct {
+        fn write(_: ?*anyopaque, haystack: []const u8, groups: Regex.Groups, writer: *std.Io.Writer) std.Io.Writer.Error!void {
+            try writer.writeAll(haystack[groups[1].?.start..groups[1].?.end]);
+        }
+    };
+    const withs = [_]Regex.Replacement{ t("-"), t("$1"), .{ .literal = "-" }, .{ .call = .{ .context = null, .write = All.write } } };
+    for (withs, [_][]const u8{ "-b", "bb", "-b", "bb" }) |with, want| {
+        var out: std.Io.Writer.Allocating = .init(gpa);
+        defer out.deinit();
+        try expect.equal(1, try re.replace(&c, &out.writer, "ab", with, .{}));
+        try testing.expectEqualStrings(want, out.written());
+    }
 }
 
 test "replace allocates nothing" {

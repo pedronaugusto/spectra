@@ -80,6 +80,9 @@ follow [Semantic Versioning](https://semver.org/).
   come from is behind a lock there.
 - On a 32-bit target a cache counts its work in 64 bits: one that searched four gigabytes without filling its store, or
   one search of many states over a long haystack, no longer overflows a count.
+- `Regex.replace` finds the groups inside a lookaround only for a function, or for a template that names one: adding
+  thousands separators with `(\d)(?=(\d{3})+$)` and `$1,` no longer reads the rest of a run of digits at every match.
+  `Regex.findAll` says where `Matches.nextCaptures` still does.
 
 ## [0.1.1] - 2026-12-20
 

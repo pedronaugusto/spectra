@@ -82,6 +82,18 @@ fn compileAndFree(a: std.mem.Allocator, pattern: []const u8) !void {
     re.deinit();
 }
 
+fn cacheAndFree(a: std.mem.Allocator, re: *const Regex) !void {
+    var c = try re.cache(a);
+    c.deinit();
+}
+
+test "a cache whose allocation fails frees what was made, the stores of the lookarounds' groups among it" {
+    // Bodies with groups and without, one inside another, so tables of both kinds are half filled.
+    var re = try Regex.compile(gpa, "(?=(a)(?<=(a)))(?!b)(?<=(c)?)a(?=(b))", .{ .syntax = ecma, .limits = .{ .oracle = .literal("1KiB"), .lazy_dfa = .literal("256KiB") } });
+    defer re.deinit();
+    try testing.checkAllAllocationFailures(gpa, cacheAndFree, .{&re});
+}
+
 test "a refusal or a failed allocation among nested lookarounds frees what was made" {
     // The inner lookaround's row is made first, under the higher number.
     try expect.failure(error.TooLarge, Regex.compile(gpa, "(?=(?=a)(?:a{999}){999})", .{ .syntax = ecma }));

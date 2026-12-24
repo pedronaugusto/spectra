@@ -227,7 +227,11 @@ lookaround is atomic. The main automaton writes the last position the path took 
 its first group's start slot. That slot is cleared with the enclosing quantifier's groups, as
 ECMA-262 clears them. After the match, one anchored run of the body, read its way, gives its groups.
 A lookbehind's body is compiled in ECMA-262's backward direction and run on a backward PikeVM. Only
-the last taking can define the groups, so each body runs at most once and the work stays O(|r|·n).
+the last taking can define the groups, so each body runs at most once and a match's groups take
+O(|r|·n). That is per match, and a body may read to the haystack's end, so an iteration runs a body
+only for groups somebody asks for: `Matches.next` runs none, `replace` runs those its template
+names a group of, and `nextCaptures`, a `replace` function and ECMAScript's `split`, which give
+every group, run all of them.
 
 **Lazy DFAs.** The lazy DFA finds where a match ends. Streamed lanes are folded into its states
 (lanes first in the seeds, so a lane's accept settles before a `check` reads it), and its
@@ -325,8 +329,8 @@ step on its own.
 `split` iterates the pieces between matches by the dialect's rules. In Rust these are regex's
 `split`/`splitn`. In ECMAScript this is ECMA-262's SplitMatcher, with each match's groups among the
 pieces (`Piece.text == null` for a group that took no part). `SplitOptions.limit` bounds the pieces.
-spectra finds the split points leftmost-first rather than trying each position, so the split stays
-linear.
+spectra finds the split points leftmost-first rather than trying each position, so the split is as
+linear as iterating the matches is (Bounds).
 
 Matches come as `findAll` gives them. In Rust, an empty match right after the previous match is
 passed over, as regex does. In ECMAScript, the next search after an empty match starts one
@@ -361,7 +365,10 @@ and gives up to the PikeVM rather than read a byte a third time.
 
 Iterating every match is linear where each search stops near its match. It is quadratic where a
 preferred branch outlives the matches it does not take (`\w+X|\w` over word bytes with no `X`), as
-in every leftmost-first engine. `Regex.findAll`'s doc shows the case, and a test counts it.
+in every leftmost-first engine. So are the groups of every match where a positive lookaround holds
+groups and reads far past its match: `\d(?=(\d*))` over a run of digits reads the rest of the run at
+each digit to say where group 1 ends. The matches alone, and a `replace` whose template names no
+such group, stay linear. `Regex.findAll`'s doc shows both, and tests count them.
 
 ## CPU dispatch
 

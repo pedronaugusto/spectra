@@ -72,7 +72,7 @@ inner: ?Inner,
 /// The forward lazy DFA of the all kind, for the stepping automaton: worked out at compile, its
 /// states in an `Automaton.Cache` of the walker's; null where `Limits.lazy_dfa` is too small.
 stepper: ?lazy.Dfa = null,
-/// Lookaround's oracle (spectra.md §3.1), where the pattern holds a lookaround: null otherwise.
+/// Lookaround's oracle, where the pattern holds a lookaround: null otherwise.
 look: ?Look = null,
 /// The pattern's dialect, which says how a replacement template names groups and how `split`
 /// splits.
@@ -480,7 +480,7 @@ fn cacheBytesChecked(re: *const Regex) ?usize {
     const l = if (re.look) |*l| l else return engines_bytes;
     var stores = oracle.Cache.bytes(&l.search, null, l.searchCapacity()) + oracle.Cache.bytes(&l.stream, null, l.streamCapacity()) + oracle.Cache.bytes(&l.match, &l.match_nfa, l.matchCapacity());
     // The tables of the bodies' stores and of the row scans', each entry's own store below.
-    stores += l.bodies.len * @sizeOf(?pikevm.Cache) + l.row_dfas.len * @sizeOf(?lazy.Cache);
+    stores += l.bodies.len * @sizeOf(?Cache.Body) + l.row_dfas.len * @sizeOf(?lazy.Cache);
     for (l.bodies) |b| if (b) |body| {
         stores = std.math.add(usize, stores, pikevm.sizes(&body.nfa).bytes() orelse return null) catch return null;
     };
@@ -567,8 +567,8 @@ pub const Cache = struct {
     look_search: ?oracle.Cache = null,
     look_stream: ?oracle.Cache = null,
     look_match: ?oracle.Cache = null,
-    /// A PikeVM's store for each lookaround body whose groups are rebuilt, by number.
-    look_bodies: []?pikevm.Cache = &.{},
+    /// For each lookaround body whose groups are rebuilt, by number, what rebuilds them.
+    look_bodies: []?Body = &.{},
     /// The lazy DFAs' stores for a pattern with lookaround: one search's, and every match's.
     look_stream_lazy: ?lazy.Cache = null,
     look_search_lazy: ?lazy.Cache = null,
@@ -593,6 +593,13 @@ pub const Cache = struct {
     literal_window: usize = 0,
     /// Which engine wrote the last `find`'s or `captures`' slots, where one was asked.
     last_slots: Slots = .pikevm,
+
+    pub const Body = struct {
+        pike: pikevm.Cache,
+        /// Whether a replacement's template names a group of the body's (`wantBodies`): the others
+        /// are not rebuilt for it.
+        wanted: bool = false,
+    };
 
     pub const Path = enum {
         /// The PikeVM alone: no lazy DFA.
@@ -670,7 +677,7 @@ pub const Cache = struct {
         if (c.look_search) |*l| l.deinit(gpa);
         if (c.look_stream) |*l| l.deinit(gpa);
         if (c.look_match) |*l| l.deinit(gpa);
-        for (c.look_bodies) |*b| if (b.*) |*body| body.deinit(gpa);
+        for (c.look_bodies) |*b| if (b.*) |*body| body.pike.deinit(gpa);
         if (c.look_bodies.len > 0) gpa.free(c.look_bodies);
         if (c.look_stream_lazy) |*l| l.deinit(gpa);
         if (c.look_search_lazy) |*l| l.deinit(gpa);
@@ -705,20 +712,22 @@ pub fn cache(re: *const Regex, gpa: Allocator) Allocator.Error!Cache {
     errdefer if (look_stream) |*l| l.deinit(gpa);
     var look_match: ?oracle.Cache = if (re.look) |*l| try .init(gpa, &l.match, &l.match_nfa, l.matchCapacity()) else null;
     errdefer if (look_match) |*l| l.deinit(gpa);
-    var look_bodies: []?pikevm.Cache = &.{};
+    var look_bodies: []?Cache.Body = &.{};
     if (re.look) |*l| {
-        look_bodies = try gpa.alloc(?pikevm.Cache, l.bodies.len);
+        look_bodies = try gpa.alloc(?Cache.Body, l.bodies.len);
         @memset(look_bodies, null);
         errdefer {
-            for (look_bodies) |*b| if (b.*) |*body| body.deinit(gpa);
+            for (look_bodies) |*b| if (b.*) |*body| body.pike.deinit(gpa);
             gpa.free(look_bodies);
         }
         for (l.bodies, look_bodies) |b, *out| if (b) |body| {
-            out.* = try .init(gpa, &body.nfa);
+            // Made first: an optional written in place is set before what fills it can fail.
+            const store: pikevm.Cache = try .init(gpa, &body.nfa);
+            out.* = .{ .pike = store };
         };
     }
     errdefer {
-        for (look_bodies) |*b| if (b.*) |*body| body.deinit(gpa);
+        for (look_bodies) |*b| if (b.*) |*body| body.pike.deinit(gpa);
         if (look_bodies.len > 0) gpa.free(look_bodies);
     }
     var look_stream_lazy: ?lazy.Cache = if (re.look) |*l| (if (l.stream_dfa) |*d| try lazy.Cache.init(gpa, d) else null) else null;
@@ -968,19 +977,32 @@ pub fn find(re: *const Regex, c: *Cache, haystack: []const u8, options: SearchOp
     return re.findSpan(c, input);
 }
 
-/// The groups inside positive lookarounds (spectra.md §3.1, phase 3; PLDI 2024 §4.3.3): for each
+/// Which lookarounds' groups a search rebuilds: every one the match took, or of those only the
+/// ones a replacement's template names (`Cache.Body.wanted`).
+const Rebuilt = enum { all, wanted };
+
+/// The groups inside positive lookarounds (docs/design.md, Lookaround; PLDI 2024 §4.3.3): for each
 /// that the match took, from the last position it took it at (its slot), one anchored run of its
 /// body, read its way, whose preferred match is ECMA-262's first success, its groups copied in.
 /// Only that last taking can define them: each earlier one lay in an earlier iteration of an
 /// enclosing quantifier, whose next iteration cleared them (Capture Reset). Lookarounds come in
 /// preorder, so an outer one's run sets the slot of each inner one it took before that one is
-/// reached; each runs at most once, so the work is O(|r|·n).
-fn rebuild(re: *const Regex, c: *Cache, haystack: []const u8, slots: []?usize) void {
+/// reached; each runs at most once, so the work is O(|r|·n). With `which` `.wanted`, the groups of
+/// the lookarounds not marked in the cache are left unset instead: a run may read to the
+/// haystack's end, so one that nobody asked for would make every match cost the haystack.
+fn rebuild(re: *const Regex, c: *Cache, haystack: []const u8, slots: []?usize, which: Rebuilt) void {
     const l = &re.look.?;
     for (l.bodies, c.look_bodies) |maybe, *cache_slot| {
         const body = maybe orelse continue;
         const at = slots[body.slot] orelse continue;
-        const bc = &cache_slot.*.?;
+        const lo = body.groups[0] * 2;
+        const hi = body.groups[1] * 2 + 2;
+        if (which == .wanted and !cache_slot.*.?.wanted) {
+            // Its first group's slot holds where the match took it, not a group.
+            @memset(slots[lo..hi], null);
+            continue;
+        }
+        const bc = &cache_slot.*.?.pike;
         // A body reads only the rows of the lookarounds inside it, which every plan stores.
         bc.rows = c.pike.rows;
         bc.rows.?.streams = false;
@@ -991,8 +1013,6 @@ fn rebuild(re: *const Regex, c: *Cache, haystack: []const u8, slots: []?usize) v
             .backward => pikevm.searchBackward(&body.nfa, bc, .{ .haystack = haystack, .span = .{ .start = 0, .end = at } }, scratch),
         };
         aegis.assert.invariant(ended != null, "a lookaround the match took holds where it took it");
-        const lo = body.groups[0] * 2;
-        const hi = body.groups[1] * 2 + 2;
         @memcpy(slots[lo..hi], scratch[lo..hi]);
     }
 }
@@ -1156,10 +1176,10 @@ pub fn captures(re: *const Regex, c: *Cache, haystack: []const u8, options: Sear
     const input: Input = .from(haystack, options);
     c.generation += 1;
     try re.rows(c, haystack, .one);
-    return re.capturesOf(c, input);
+    return re.capturesOf(c, input, .all);
 }
 
-fn capturesOf(re: *const Regex, c: *Cache, input: Input) ?Groups {
+fn capturesOf(re: *const Regex, c: *Cache, input: Input, which: Rebuilt) ?Groups {
     const slots = c.pike.slots;
     const located = re.locate(c, input);
     const cut = switch (located) {
@@ -1180,7 +1200,7 @@ fn capturesOf(re: *const Regex, c: *Cache, input: Input) ?Groups {
         return null;
     };
     if (located == .span) aegis.assert.invariant(end == located.span.end and slots[0].? == located.span.start, "the match found again is the one the lazy DFAs found");
-    if (re.look != null) re.rebuild(c, input.haystack, slots);
+    if (re.look != null) re.rebuild(c, input.haystack, slots, which);
     for (c.groups, 0..) |*span, g| {
         span.* = if (slots[2 * g]) |start| .{ .start = start, .end = slots[2 * g + 1].? } else null;
     }
@@ -1204,7 +1224,10 @@ fn capturesOf(re: *const Regex, c: *Cache, input: Input) ?Groups {
 /// word bytes with no X, each match is one byte but `\w+X` keeps each search reading to the end
 /// of the run, so the iteration is quadratic in the run (counted in the tests: twice the run,
 /// four times the work). Leftmost-first matching is like this in every engine, regex's among
-/// them; a caller iterating over untrusted haystacks bounds them by span.
+/// them. Nor is it, for the groups alone, where a lookaround that holds groups reads far past its
+/// match: `nextCaptures` on `\d(?=(\d*))` reads the rest of the run of digits again at each digit,
+/// to say where group 1 ends. `next` reads no groups, and `replace` only those it writes. A caller
+/// iterating over haystacks it does not choose bounds them by span.
 pub fn findAll(re: *const Regex, c: *Cache, haystack: []const u8, options: SearchOptions) Matches {
     re.checkCache(c);
     return .{ .re = re, .cache = c, .input = .from(haystack, options) };
@@ -1264,21 +1287,25 @@ pub const Matches = struct {
     /// match after it is asked for, or another search. `error.HaystackTooLong` only as
     /// `SearchError` says, never otherwise.
     pub fn nextCaptures(m: *Matches) SearchError!?Groups {
+        return m.nextGroups(.all);
+    }
+
+    fn nextGroups(m: *Matches, which: Rebuilt) SearchError!?Groups {
         try m.prepare();
         if (m.input.span.start > m.input.span.end) return null;
-        var groups = m.re.capturesOf(m.cache, m.input) orelse return null;
+        var groups = m.re.capturesOf(m.cache, m.input, which) orelse return null;
         const found = groups[0].?;
         if (m.re.dialect == .rust and found.start == found.end and m.last_end == found.end) {
             m.input.span.start = m.characterPast(found.end);
             if (m.input.span.start > m.input.span.end) return null;
-            groups = m.re.capturesOf(m.cache, m.input) orelse return null;
+            groups = m.re.capturesOf(m.cache, m.input, which) orelse return null;
         }
         m.moveOn(groups[0].?);
         return groups;
     }
 };
 
-// Replace and split (spectra.md §4.3).
+// Replace and split.
 
 /// What replaces each match: the dialect's template, bytes as they are, or a function.
 pub const Replacement = union(enum) {
@@ -1306,15 +1333,25 @@ pub const ReplaceOptions = struct {
 /// `haystack` written to `writer` with each match replaced as `with` says, and how many were
 /// replaced. Matches come as `findAll` gives them, each search over the whole haystack from
 /// where the last match ended, so a lookbehind and `\b` see what lies before it. Nothing is
-/// allocated: each match's groups are the cache's, and the writer is the caller's. A function
-/// that searches takes another cache than `c`. `error.HaystackTooLong` only as `SearchError`
-/// says; otherwise only the writer's errors.
+/// allocated: each match's groups are the cache's, and the writer is the caller's. The groups
+/// inside lookarounds, which take a search each (`findAll`), are found for a function, and for a
+/// template that names them. A function that searches takes another cache than `c`.
+/// `error.HaystackTooLong` only as `SearchError` says; otherwise only the writer's errors.
 pub fn replace(re: *const Regex, c: *Cache, writer: *std.Io.Writer, haystack: []const u8, with: Replacement, options: ReplaceOptions) (SearchError || std.Io.Writer.Error)!usize {
     var replaced: usize = 0;
     var last: usize = 0;
     var it = re.findAll(c, haystack, .{});
+    if (with == .template) re.wantBodies(c, with.template);
+    var match: [1]?Span = undefined;
     while (options.limit == null or replaced < options.limit.?) {
-        const groups = try it.nextCaptures() orelse break;
+        const groups: Groups = switch (with) {
+            .literal => literal: {
+                match[0] = try it.next() orelse break;
+                break :literal &match;
+            },
+            .template => try it.nextGroups(.wanted) orelse break,
+            .call => try it.nextCaptures() orelse break,
+        };
         const m = groups[0].?;
         try writer.writeAll(haystack[last..m.start]);
         switch (with) {
@@ -1342,10 +1379,19 @@ pub fn expand(re: *const Regex, writer: *std.Io.Writer, template: []const u8, ha
             return;
         };
         try writer.writeAll(template[i..dollar]);
-        i = switch (re.dialect) {
-            .rust => try re.expandRust(writer, template, dollar, haystack, groups),
-            .ecmascript => try re.expandEcma(writer, template, dollar, haystack, groups),
-        };
+        const reference = re.referenceAt(template, dollar);
+        i = reference.end;
+        switch (reference.to) {
+            .text => |text| try writer.writeAll(text),
+            .match => try writeGroup(writer, haystack, groups, 0),
+            .before => try writer.writeAll(haystack[0..groups[0].?.start]),
+            .past => try writer.writeAll(haystack[groups[0].?.end..]),
+            .group => |index| try writeGroup(writer, haystack, groups, index),
+            // Alternatives may each have a group of the name: at most one of them took part.
+            .name => |name| for (re.nfa.names, 0..) |n, index| {
+                if (n != null and std.mem.eql(u8, n.?, name)) try writeGroup(writer, haystack, groups, index);
+            },
+        }
     }
 }
 
@@ -1355,40 +1401,83 @@ fn writeGroup(writer: *std.Io.Writer, haystack: []const u8, groups: Groups, inde
     try writer.writeAll(haystack[span.start..span.end]);
 }
 
+/// Marks in the cache the lookaround bodies `template` names a group of. A body's groups are its
+/// own and those of the lookarounds inside it, so what an inner one is rebuilt from is marked with it.
+fn wantBodies(re: *const Regex, c: *Cache, template: []const u8) void {
+    for (c.look_bodies) |*slot| if (slot.*) |*body| {
+        body.wanted = false;
+    };
+    if (c.look_bodies.len == 0) return;
+    var i: usize = 0;
+    while (std.mem.findScalarPos(u8, template, i, '$')) |dollar| {
+        const reference = re.referenceAt(template, dollar);
+        i = reference.end;
+        switch (reference.to) {
+            .text, .match, .before, .past => {},
+            .group => |index| re.wantBodiesOf(c, index),
+            .name => |name| for (re.nfa.names, 0..) |n, index| {
+                if (n != null and std.mem.eql(u8, n.?, name)) re.wantBodiesOf(c, index);
+            },
+        }
+    }
+}
+
+fn wantBodiesOf(re: *const Regex, c: *Cache, group: usize) void {
+    for (re.look.?.bodies, c.look_bodies) |maybe, *slot| {
+        const body = maybe orelse continue;
+        if (body.groups[0] <= group and group <= body.groups[1]) slot.*.?.wanted = true;
+    }
+}
+
+/// What a template says at a `$`, and where reading goes on after it.
+const Reference = struct {
+    to: To,
+    end: usize,
+
+    const To = union(enum) {
+        /// Written as it is: the `$`, what it escapes, or nothing.
+        text: []const u8,
+        match,
+        /// The haystack before the match, and past it.
+        before,
+        past,
+        /// A group's number, which the pattern may not have.
+        group: usize,
+        /// Every group of the name.
+        name: []const u8,
+    };
+};
+
+/// The reference at `template[at]` (a `$`), by the pattern's dialect.
+fn referenceAt(re: *const Regex, template: []const u8, at: usize) Reference {
+    return switch (re.dialect) {
+        .rust => re.referenceRust(template, at),
+        .ecmascript => re.referenceEcma(template, at),
+    };
+}
+
 fn isNameByte(b: u8) bool {
     return std.ascii.isAlphanumeric(b) or b == '_';
 }
 
-/// Rust's reference at `template[at]` (a `$`): where reading goes on after it.
-fn expandRust(re: *const Regex, writer: *std.Io.Writer, template: []const u8, at: usize, haystack: []const u8, groups: Groups) std.Io.Writer.Error!usize {
+fn referenceRust(re: *const Regex, template: []const u8, at: usize) Reference {
     const rest = template[at + 1 ..];
-    if (rest.len > 0 and rest[0] == '$') {
-        try writer.writeByte('$');
-        return at + 2;
-    }
-    var reference: ?[]const u8 = null;
-    var after: usize = at + 1;
+    if (rest.len > 0 and rest[0] == '$') return .{ .to = .{ .text = "$" }, .end = at + 2 };
+    var braced: ?[]const u8 = null;
     if (rest.len > 0 and rest[0] == '{') {
         // Any text in braces names a group, or names none: `${}` too. A name is UTF-8.
-        if (std.mem.findScalar(u8, rest, '}')) |close| if (std.unicode.utf8ValidateSlice(rest[1..close])) {
-            reference = rest[1..close];
-            after = at + 1 + close + 1;
-        };
-    } else {
-        var n: usize = 0;
-        while (n < rest.len and isNameByte(rest[n])) n += 1;
-        if (n != 0) reference = rest[0..n];
-        after = at + 1 + n;
+        if (std.mem.findScalar(u8, rest, '}')) |close| {
+            if (std.unicode.utf8ValidateSlice(rest[1..close])) braced = rest[1..close];
+        }
     }
+    var n: usize = 0;
+    while (n < rest.len and isNameByte(rest[n])) n += 1;
     // No reference: the `$` as it stands.
-    const name = reference orelse {
-        try writer.writeByte('$');
-        return at + 1;
-    };
-    if (groupNumber(name)) |index| {
-        try writeGroup(writer, haystack, groups, index);
-    } else if (re.captureIndex(name)) |index| try writeGroup(writer, haystack, groups, index);
-    return after;
+    if (braced == null and n == 0) return .{ .to = .{ .text = "$" }, .end = at + 1 };
+    const name = braced orelse rest[0..n];
+    const end = at + 1 + if (braced == null) n else name.len + 2;
+    const index = groupNumber(name) orelse re.captureIndex(name) orelse return .{ .to = .{ .text = "" }, .end = end };
+    return .{ .to = .{ .group = index }, .end = end };
 }
 
 /// The number `name` is where it is one as Rust's `usize` reads it: decimal digits alone, or after
@@ -1400,34 +1489,18 @@ fn groupNumber(name: []const u8) ?usize {
 }
 
 /// ECMA-262's GetSubstitution for the reference at `template[at]` (a `$`).
-fn expandEcma(re: *const Regex, writer: *std.Io.Writer, template: []const u8, at: usize, haystack: []const u8, groups: Groups) std.Io.Writer.Error!usize {
+fn referenceEcma(re: *const Regex, template: []const u8, at: usize) Reference {
     const rest = template[at + 1 ..];
-    const m = groups[0].?;
-    if (rest.len == 0) {
-        try writer.writeByte('$');
-        return at + 1;
-    }
+    if (rest.len == 0) return .{ .to = .{ .text = "$" }, .end = at + 1 };
     switch (rest[0]) {
-        '$' => {
-            try writer.writeByte('$');
-            return at + 2;
-        },
-        '&' => {
-            try writer.writeAll(haystack[m.start..m.end]);
-            return at + 2;
-        },
-        '`' => {
-            try writer.writeAll(haystack[0..m.start]);
-            return at + 2;
-        },
-        '\'' => {
-            try writer.writeAll(haystack[m.end..]);
-            return at + 2;
-        },
+        '$' => return .{ .to = .{ .text = "$" }, .end = at + 2 },
+        '&' => return .{ .to = .match, .end = at + 2 },
+        '`' => return .{ .to = .before, .end = at + 2 },
+        '\'' => return .{ .to = .past, .end = at + 2 },
         '0'...'9' => {
             // Two digits where they name a group, else one; `$0` and a group past the count
             // are literal.
-            const count = groups.len - 1;
+            const count = re.captureCount() - 1;
             var digits: usize = if (rest.len >= 2 and std.ascii.isDigit(rest[1])) 2 else 1;
             var index: usize = rest[0] - '0';
             if (digits == 2) index = index * 10 + (rest[1] - '0');
@@ -1435,30 +1508,18 @@ fn expandEcma(re: *const Regex, writer: *std.Io.Writer, template: []const u8, at
                 digits = 1;
                 index = rest[0] - '0';
             }
-            if (index >= 1 and index <= count) {
-                try writeGroup(writer, haystack, groups, index);
-            } else try writer.writeAll(template[at .. at + 1 + digits]);
-            return at + 1 + digits;
+            const end = at + 1 + digits;
+            return .{ .to = if (index >= 1 and index <= count) .{ .group = index } else .{ .text = template[at..end] }, .end = end };
         },
         '<' => {
             const named = for (re.nfa.names) |n| {
                 if (n != null) break true;
             } else false;
             const close = std.mem.findScalar(u8, rest, '>');
-            if (!named or close == null) {
-                try writer.writeAll("$<");
-                return at + 2;
-            }
-            // Alternatives may each have a group of the name: at most one of them took part.
-            for (re.nfa.names, groups, 0..) |n, group, index| {
-                if (group != null and n != null and std.mem.eql(u8, n.?, rest[1..close.?])) try writeGroup(writer, haystack, groups, index);
-            }
-            return at + 1 + close.? + 1;
+            if (!named or close == null) return .{ .to = .{ .text = "$<" }, .end = at + 2 };
+            return .{ .to = .{ .name = rest[1..close.?] }, .end = at + 1 + close.? + 1 };
         },
-        else => {
-            try writer.writeByte('$');
-            return at + 1;
-        },
+        else => return .{ .to = .{ .text = "$" }, .end = at + 1 },
     }
 }
 
@@ -1473,7 +1534,8 @@ pub const SplitOptions = struct {
 };
 
 /// The pieces of `haystack` between matches, by the pattern's dialect: regex's `split`/`splitn`,
-/// or ECMA-262's `String.prototype.split` with each match's groups among the pieces (§4.3).
+/// or ECMA-262's `String.prototype.split` with each match's groups among the pieces, those inside
+/// lookarounds too, which take a search each (`findAll`).
 /// Each search runs over the whole haystack from a position, so a lookbehind and `\b` see what
 /// lies before it. Nothing is allocated. The cache serves one iteration at a time, as `findAll`
 /// says.
@@ -1539,7 +1601,7 @@ pub const Splits = struct {
             // An empty haystack: no pieces where the pattern matches there, else one empty one.
             if (h.len == 0) {
                 s.done = true;
-                if (s.re.capturesOf(s.cache, .{ .haystack = h, .span = .{ .start = 0, .end = 0 }, .anchored = true }) != null) return null;
+                if (s.re.capturesOf(s.cache, .{ .haystack = h, .span = .{ .start = 0, .end = 0 }, .anchored = true }, .all) != null) return null;
                 return .{ .text = h };
             }
         }
@@ -1552,7 +1614,7 @@ pub const Splits = struct {
         // The first position from `from` where a match starts, before the end, whose end is not
         // where the last piece began: the specification's `q`, found leftmost-first.
         while (s.from < h.len) {
-            const groups = s.re.capturesOf(s.cache, .{ .haystack = h, .span = .{ .start = s.from, .end = h.len } }) orelse break;
+            const groups = s.re.capturesOf(s.cache, .{ .haystack = h, .span = .{ .start = s.from, .end = h.len } }, .all) orelse break;
             const m = groups[0].?;
             if (m.start >= h.len) break;
             if (m.end == s.last) {

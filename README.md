@@ -110,7 +110,8 @@ std.debug.assert(d.span.end == 5);
   would break (the lazy DFAs give up after too many cache clears, the reverse strategies never read a byte twice).
   Iterating every match is linear where each search stops near its match; where a preferred branch outlives the
   matches it does not take (`\w+X|\w` over word characters with no `X`) it is quadratic in the run, in every
-  leftmost-first engine; `Regex.findAll`'s documentation shows the case. Memory is fixed at compile by `Limits`.
+  leftmost-first engine, and so are the groups of every match where a lookaround holds groups and reads far past it
+  (`\d(?=(\d*))` over digits). `Regex.findAll`'s documentation shows both. Memory is fixed at compile by `Limits`.
 - **Differences from V8** in the ECMAScript dialect: three cases of V8's verdicts where V8 reads UTF-16 code units
   and spectra reads code points.
 - **Not yet.** Dense DFAs built ahead, compiling patterns to tables at build time, leftmost-longest matching.
