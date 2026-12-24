@@ -174,8 +174,9 @@ pub const Cache = struct {
     /// The states of the automaton it was made for: a cache of another size is refused here, and one
     /// of another pattern by what owns both (`Regex`, `Set`).
     states: usize,
-    /// States entered by the last search, summed over its positions.
-    visited: usize = 0,
+    /// States entered by the last search, summed over its positions: 64 bits on every target, since a
+    /// search takes states times positions of them.
+    visited: u64 = 0,
     /// The pattern whose match the last search found: 0 but in a set.
     pattern: u32 = 0,
     /// Lookaround's rows over the haystack being searched, for an automaton with `check` states:
@@ -244,7 +245,7 @@ pub fn search(nfa: *const Nfa, cache: *Cache, input: Input, slots: []?usize) ?us
     }
     if (safety) {
         const positions = input.span.end - input.span.start + 1;
-        aegis.assert.invariant(cache.visited <= 2 * nfa.states.len * lanes(nfa) * positions, "a search enters each thread at most once per position and step");
+        aegis.assert.invariant(cache.visited <= @as(u64, 2) * nfa.states.len * lanes(nfa) * positions, "a search enters each thread at most once per position and step");
     }
     return found;
 }
@@ -302,7 +303,7 @@ pub fn searchBackward(nfa: *const Nfa, cache: *Cache, input: Input, slots: []?us
     }
     if (safety) {
         const positions = input.span.end - input.span.start + 1;
-        aegis.assert.invariant(cache.visited <= 2 * nfa.states.len * lanes(nfa) * positions, "a search enters each thread at most once per position and step");
+        aegis.assert.invariant(cache.visited <= @as(u64, 2) * nfa.states.len * lanes(nfa) * positions, "a search enters each thread at most once per position and step");
     }
     return found;
 }
@@ -400,7 +401,7 @@ pub fn searchAll(nfa: *const Nfa, cache: *Cache, input: Input, out: *std.bit_set
     }
     if (safety) {
         const positions = input.span.end - input.span.start + 1;
-        aegis.assert.invariant(cache.visited <= 2 * nfa.states.len * lanes(nfa) * positions, "a search enters each thread at most once per position and step");
+        aegis.assert.invariant(cache.visited <= @as(u64, 2) * nfa.states.len * lanes(nfa) * positions, "a search enters each thread at most once per position and step");
     }
     return found;
 }

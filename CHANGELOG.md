@@ -78,6 +78,8 @@ follow [Semantic Versioning](https://semver.org/).
 - A pattern anchored at the start (`^[a-z]+@x`) is searched from there alone, never by a scan for its inner literal.
 - The package compiles for targets with no 64-bit atomic (32-bit MIPS and PowerPC): the count its patterns' identities
   come from is behind a lock there.
+- On a 32-bit target a cache counts its work in 64 bits: one that searched four gigabytes without filling its store, or
+  one search of many states over a long haystack, no longer overflows a count.
 
 ## [0.1.1] - 2026-12-20
 

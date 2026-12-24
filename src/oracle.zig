@@ -226,7 +226,6 @@ pub const Cache = struct {
     positions: usize = 0,
     /// A lane per lookaround, by its number.
     lanes: []Lane,
-    /// Each streamed lookaround's truth at the position being read.
     /// Each streamed lookaround's truth at the last two positions closed, by parity: a scan reads
     /// the position it is closing; the PikeVM, stepping, reads the next one too.
     ring: [2]std.bit_set.Dynamic,
@@ -236,7 +235,7 @@ pub const Cache = struct {
     order: []u32,
     stack: []Nfa.StateId,
     /// States entered by the last `fill`, over every row.
-    visited: usize = 0,
+    visited: u64 = 0,
 
     /// A store of `capacity` bytes for the stored rows, a lane for each lookaround, and one for
     /// `main` where a scan of the main expression runs on it (`isMatch`).
@@ -548,7 +547,7 @@ fn scanLanes(p: *const Plan, c: *Cache, target: Target, scan: Scan, haystack: []
         }
     }
     if (safety) {
-        aegis.assert.invariant(c.visited - visited_before <= 2 * states * (n + 1), "a scan enters each lane's states at most once per position and step");
+        aegis.assert.invariant(c.visited - visited_before <= @as(u64, 2) * states * (n + 1), "a scan enters each lane's states at most once per position and step");
     }
     return false;
 }

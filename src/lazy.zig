@@ -336,12 +336,14 @@ pub const Cache = struct {
     /// The threads of the automaton it was made for: a cache of another size is refused here, and
     /// one of another pattern by what owns both (`Regex`, `Set`, `Automaton`).
     threads: u32,
-    /// Clears since the cache was made, and bytes read and states built since the last.
+    /// Clears since the cache was made, and bytes read and states built since the last. Bytes are
+    /// counted over every search until the store fills, which it may never do: 64 bits on every
+    /// target.
     clears: u32 = 0,
-    bytes_since: usize = 0,
+    bytes_since: u64 = 0,
     built_since: usize = 0,
     /// The last search's work: bytes read and threads entered building transitions.
-    visited: usize = 0,
+    visited: u64 = 0,
     /// The last search's prefilter: positions it skipped to, and bytes it skipped.
     candidates: usize = 0,
     skipped: usize = 0,

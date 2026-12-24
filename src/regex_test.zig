@@ -508,6 +508,16 @@ test "the lazy DFA runs a position's closure whole, as the PikeVM does: an alter
     try expect.equal(.lazy_dfa, cache.last);
 }
 
+test "a cache's counts of work are 64 bits on every target: a store that never fills counts for its whole life" {
+    var re = try compiled("[a-z]+x", .{});
+    defer re.deinit();
+    var cache = try re.cache(gpa);
+    defer cache.deinit();
+    cache.lazy.?.bytes_since = std.math.maxInt(u32);
+    try expect.equal(Regex.Span{ .start = 0, .end = 3 }, try re.find(&cache, "abx", .{}));
+    try testing.expect(cache.lazy.?.bytes_since > std.math.maxInt(u32));
+}
+
 // The linear bound, counted.
 
 /// A search's work, every engine's: the lazy DFA's bytes read and threads entered building
