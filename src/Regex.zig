@@ -1213,8 +1213,9 @@ fn capturesOf(re: *const Regex, c: *Cache, input: Input, which: Rebuilt) ?Groups
 /// `exec`'s, where the search after an empty match starts one character on and after any other
 /// at its end (so an empty match right after a match counts). Either way the search moves on.
 /// Each search runs over the whole haystack from its start, so assertions see before it. With
-/// `options.anchored` of `start`, each match starts where the one before ended, or one character
-/// on where that one was empty; of `both`, there is one match at most, the span's.
+/// `options.anchored` of `start`, each match starts where the one before ended, or past it where
+/// that one was empty: one character on in ECMAScript, one byte in Rust, whose matches end there
+/// if that is inside a code point. Of `both`, there is one match at most, the span's.
 ///
 /// The cache serves one iteration at a time: once another search begins on it, taking the next
 /// match is refused, in every build. A search inside the loop takes a cache of its own.
@@ -1256,7 +1257,7 @@ pub const Matches = struct {
         if (m.input.span.start > m.input.span.end) return null;
         var found = m.re.findSpan(m.cache, m.input) orelse return null;
         if (m.re.dialect == .rust and found.start == found.end and m.last_end == found.end) {
-            m.input.span.start = m.characterPast(found.end);
+            m.input.span.start = found.end + 1;
             if (m.input.span.start > m.input.span.end) return null;
             found = m.re.findSpan(m.cache, m.input) orelse return null;
         }
@@ -1273,9 +1274,10 @@ pub const Matches = struct {
         m.last_end = found.end;
     }
 
-    /// The position one character past `at`: a byte, and in UTF-8 the rest of a code point's
-    /// encoding with it, since an anchored search from inside one finds nothing. Past the span
-    /// where `at` is its end.
+    /// The position one character past `at`, as ECMAScript's AdvanceStringIndex under `u`: a byte,
+    /// and in UTF-8 the rest of a code point's encoding with it, since an anchored search from
+    /// inside one finds nothing. Past the span where `at` is its end. Rust's goes one byte on, as
+    /// regex's own suite has it: anchored, a search from inside a code point is the last.
     fn characterPast(m: *const Matches, at: usize) usize {
         var past = at + 1;
         if (m.re.nfa.utf8) while (past < m.input.haystack.len and !pikevm.isBoundary(m.input.haystack, past)) {
@@ -1297,7 +1299,7 @@ pub const Matches = struct {
         var groups = m.re.capturesOf(m.cache, m.input, which) orelse return null;
         const found = groups[0].?;
         if (m.re.dialect == .rust and found.start == found.end and m.last_end == found.end) {
-            m.input.span.start = m.characterPast(found.end);
+            m.input.span.start = found.end + 1;
             if (m.input.span.start > m.input.span.end) return null;
             groups = m.re.capturesOf(m.cache, m.input, which) orelse return null;
         }

@@ -63,7 +63,8 @@ follow [Semantic Versioning](https://semver.org/).
 - A pattern that matches empty inside code points (`\B` under ECMAScript over text past ASCII) is searched in time
   linear in the haystack: such a match is passed over within the scan.
 - `isMatch` finds a match begun before an empty one inside a code point (`\u00e9a|\B` over `a\u00e9a`), as `find` does.
-- `findAll` anchored at `start` goes on a whole character after an empty match: `a*` over `éa` matches at 0 and at 2.
+- `findAll` anchored at `start` goes on a whole character after an empty match in the ECMAScript dialect: `a*` over
+  `éa` matches at 0 and at 2. The Rust dialect goes on a byte, as regex does, and ends at 0.
 - A group's name in the Rust dialect is regex-syntax's: `_` or an alphabetic character of any script, then those,
   numeric ones, `.`, `[` and `]`. `(?<année>x)` compiles, and `(?<.a>x)` and `(?<[a>x)` are refused.
 - Under Rust's `x`, whitespace is Unicode's White_Space (a no-break space, U+0085, U+3000), and it and comments are

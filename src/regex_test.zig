@@ -116,7 +116,7 @@ test "every match in turn, anchored: each starts where the last ended, or the on
     }
 }
 
-test "every match in turn, anchored: the one after an empty match starts a whole character on" {
+test "every match in turn, anchored: the one after an empty match starts a character on, in Rust a byte" {
     for ([_]Syntax{ .{}, ecma }) |syntax| {
         var re = try compiled("(a*)", syntax);
         defer re.deinit();
@@ -127,13 +127,16 @@ test "every match in turn, anchored: the one after an empty match starts a whole
             var buffer: [8]u8 = undefined;
             const haystack = try std.fmt.bufPrint(&buffer, "{s}a", .{character});
             const first: Regex.Span = .{ .start = 0, .end = 0 };
-            const second: Regex.Span = .{ .start = character.len, .end = haystack.len };
+            // Rust's next search starts one byte on, where nothing matches inside a character.
+            const ends = syntax.dialect == .rust and character.len > 1;
+            const second: ?Regex.Span = if (ends) null else .{ .start = character.len, .end = haystack.len };
             var spans = re.findAll(&cache, haystack, .{ .anchored = .start });
             try expect.equal(@as(?Regex.Span, first), try spans.next());
-            try expect.equal(@as(?Regex.Span, second), try spans.next());
+            try expect.equal(second, try spans.next());
             var groups = re.findAll(&cache, haystack, .{ .anchored = .start });
             try expect.equal(@as(?Regex.Span, first), (try groups.nextCaptures()).?[1]);
-            try expect.equal(@as(?Regex.Span, second), (try groups.nextCaptures()).?[1]);
+            const after = try groups.nextCaptures();
+            try expect.equal(second, if (after) |g| g[1] else null);
             // A span that ends inside the character holds no match past the first.
             if (character.len == 1) continue;
             var cut = re.findAll(&cache, haystack, .{ .span = .{ .start = 0, .end = 1 }, .anchored = .start });

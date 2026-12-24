@@ -271,12 +271,12 @@ test "V8's verdicts, through the ECMAScript dialect" {
         .oracle_budget = 0,
         // The lazy DFA answers the rest; it quits on a byte past 0x7f where `\b` or `m`'s lines
         // read code points, and the PikeVM answers those.
-        .path_lazy_dfa = 8384,
+        .path_lazy_dfa = 8533,
         .path_lazy_dfa_fell_back = 145,
         .path_reverse_anchored = 129,
         .path_literal = 1177,
         .path_reverse_suffix = 104,
-        .path_reverse_inner = 329,
+        .path_reverse_inner = 180,
         .no_lazy_dfa = 0,
         // Patterns with lookaround: the lazy DFA with its lanes and columns, or the PikeVM where
         // it quits on a byte past 0x7f.
