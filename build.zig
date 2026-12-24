@@ -106,7 +106,7 @@ pub fn dev(b: *std.Build, tools: type) void {
     tools.preflight.addCi(b, p, .{
         .tests = test_step,
         .hardened = .{ .fuzz_step = "test", .tsan_step = "test" },
-        // The benchmark rows (spectra.md §8): CI compiles them; timings are the running machine's.
+        // The benchmark rows (bench/main.zig): CI compiles them; timings are the running machine's.
         .bench = .{
             .programs = &.{.{ .name = "bench", .source = "bench/main.zig" }},
             .imports = tools.preflight.Bench.importsFrom(benchImports),

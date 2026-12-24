@@ -27,14 +27,14 @@
 //! `(x+)?` nor the clamp of an atom that matches only empty to one time is ECMAScript's.
 //!
 //! Reversed (`Options.reverse`), the automaton matches each match of the pattern read backwards,
-//! for the reverse search that finds where a match ends from where it starts: a concatenation's
+//! for the reverse search that finds where a match starts from where it ends: a concatenation's
 //! parts in the other order, a literal's bytes backwards, a UTF-8 class as the reversed chains
 //! of its sequences, and no captures. Only which strings match counts there, never which way
 //! is preferred, so a repetition takes Rust's shape in either dialect: ECMAScript's empty checks
 //! prune ways of matching, not strings, since an iteration past the minimum that matched empty
-//! can always be left out, and a capture's clearing changes no string. That stops being true
-//! where an empty iteration can constrain the string, which backreferences and lookaround
-//! bodies would: a pattern holding one gets no reverse automaton until it is thought again.
+//! can always be left out, and a capture's clearing changes no string. A lookaround in the
+//! iteration changes nothing: leaving the iteration out asks less of the string. Only a
+//! backreference would read what a clearing took away, and it is refused.
 //!
 //! ECMAScript's lookaround is a `check` state the oracle answers from its rows; an automaton
 //! built without the oracle refuses a pattern holding one (`Unsupported`, `unsupported_lookaround`).

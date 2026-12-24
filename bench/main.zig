@@ -1,4 +1,4 @@
-//! spectra's benchmark rows (spectra.md §8), timed: `zig build bench [-- --smoke] [-- --json]
+//! spectra's benchmark rows, timed: `zig build bench [-- --smoke] [-- --json]
 //! [-- <workload>...]`. CI only compiles this file; timings are wall-clock on the machine that runs
 //! it, and none are claimed from a development machine.
 //!

@@ -1,4 +1,4 @@
-//! Every test of spectra, run by `bay dev test`.
+//! Every test of spectra, run by `bay test`.
 test {
     _ = @import("spectra.zig");
     _ = @import("utf8.zig");

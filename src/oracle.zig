@@ -1,5 +1,5 @@
 //! Lookaround's rows (Barrière and Pit-Claudel, "Linear Matching of JavaScript Regular
-//! Expressions", PLDI 2024, §4.3.1; spectra.md §3.1, phase 1): each lookaround's truth at every
+//! Expressions", PLDI 2024, §4.3.1; docs/design.md, Lookaround): each lookaround's truth at every
 //! position of the haystack, built before the scan that reads it, so that a `check` state is a
 //! lookup and every engine's search keeps the uniform futures it is linear by.
 //!
