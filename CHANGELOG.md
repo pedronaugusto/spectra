@@ -76,6 +76,8 @@ follow [Semantic Versioning](https://semver.org/).
 - Compiling a pattern of many lookarounds no longer reads the whole pattern for each of them: what each part can match
   is worked out once, and the automaton of a lookaround's groups holds none of the pattern's names.
 - A pattern anchored at the start (`^[a-z]+@x`) is searched from there alone, never by a scan for its inner literal.
+- The package compiles for targets with no 64-bit atomic (32-bit MIPS and PowerPC): the count its patterns' identities
+  come from is behind a lock there.
 
 ## [0.1.1] - 2026-12-20
 

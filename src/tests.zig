@@ -3,6 +3,7 @@ test {
     _ = @import("spectra.zig");
     _ = @import("utf8.zig");
     _ = @import("Charged.zig");
+    _ = @import("identity.zig");
     _ = @import("syntax/parse_test.zig");
     _ = @import("syntax/ecma_test.zig");
     _ = @import("hir/ranges_test.zig");
