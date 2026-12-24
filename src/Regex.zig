@@ -1477,7 +1477,7 @@ fn referenceRust(re: *const Regex, template: []const u8, at: usize) Reference {
     if (braced == null and n == 0) return .{ .to = .{ .text = "$" }, .end = at + 1 };
     const name = braced orelse rest[0..n];
     const end = at + 1 + if (braced == null) n else name.len + 2;
-    const index = groupNumber(name) orelse re.captureIndex(name) orelse return .{ .to = .{ .text = "" }, .end = end };
+    const index: usize = groupNumber(name) orelse (re.captureIndex(name) orelse return .{ .to = .{ .text = "" }, .end = end });
     return .{ .to = .{ .group = index }, .end = end };
 }
 
