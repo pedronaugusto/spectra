@@ -39,7 +39,6 @@ pub const Reason = enum {
     flags_empty,
     group_name_invalid,
     group_name_duplicate,
-    ascii_class_invalid,
     /// A `Syntax` flag the dialect has no meaning for: `ignore_whitespace` or `swap_greed` in
     /// the ECMAScript dialect, `unicode_sets` in the Rust one.
     syntax_not_in_dialect,

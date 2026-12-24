@@ -31,6 +31,12 @@ follow [Semantic Versioning](https://semver.org/).
   pattern compiled twice among them, is refused. An `Automaton.Cache` is held the same way to its pattern or set, whose
   identity `Automaton.of` takes.
 
+### Removed
+
+- `Limits.dense_dfa`, which bounded nothing: spectra builds no dense DFA.
+- `syntax.Reason.ascii_class_invalid`, which no pattern gave: `[[:name:]]` with a name that is none opens a class of
+  its characters, as in regex-syntax.
+
 ### Fixed
 
 - `cacheBytes` and `Limits.cache` count every byte the cache of a pattern with lookaround allocates, and `Limits.cache`

@@ -356,8 +356,7 @@ loses the engine the limit governs, and never runs slowly. The defaults (`Limits
 - `backtrack` 256 KiB: the backtracker's bits and stack, within `cache`;
 - `onepass` 1 MiB: the one-pass table, kept in the `Regex`;
 - `prefilter` 1 MiB: a prefilter's table, kept in the `Regex`;
-- `oracle` 2 MiB: lookaround's stored rows, within `cache`; past it, the search is refused;
-- `dense_dfa` 2 MiB: read by nothing, since spectra has no dense DFA.
+- `oracle` 2 MiB: lookaround's stored rows, within `cache`; past it, the search is refused.
 
 Linear time holds because of these limits. The PikeVM and the backtracker visit each (state,
 position) at most once. The lazy DFAs give up to the PikeVM when their store churns. The prefilters
