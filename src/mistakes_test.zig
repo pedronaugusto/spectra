@@ -38,3 +38,9 @@ test "a cache serves the pattern it was made for, and no other of its shape" {
     for (mistakes) |mistake| try stops(mistake, "a cache searches the pattern it was made for");
     try stops("cache_automaton", "a cache steps the automaton it was made for");
 }
+
+test "a set's cache, patterns and matches are its own, and no other set's of the same patterns" {
+    try stops("cache_set", "a cache searches the set it was made for");
+    try stops("patterns_set", "a pattern set is filled by the set it was made for");
+    try stops("match_set", "a match is read against the set that found it");
+}

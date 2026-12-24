@@ -392,7 +392,7 @@ kernel module with that module's instructions.
 - A caller's mistake is `aegis.assert.invariant`, checked in every build. Examples: a span outside the
   haystack, a search on a cache another iteration still reads, a cache of another pattern, set or
   automaton, a `Set.Patterns` of another set, or a match read against another set. The tests make each
-  of the first three in a program of its own (`src/testing/mistakes.zig`) and read why it stopped.
+  in a program of its own (`src/testing/mistakes.zig`) and read why it stopped.
 - A `Regex` or `Set` is immutable and shared by any number of threads. A `Cache` belongs to one
   thread. Each cache keeps the allocator that made it, and its `deinit` takes none.
 - NFA state ids are `aegis.handle.Index(Nfa, u32)`.

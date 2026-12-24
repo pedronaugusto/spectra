@@ -41,6 +41,9 @@ const Mistake = enum {
     cache_replace,
     cache_lookaround,
     cache_automaton,
+    cache_set,
+    patterns_set,
+    match_set,
 };
 
 /// A replacement that searches on the cache the matches it replaces come from.
@@ -83,6 +86,11 @@ pub fn main(init: std.process.Init) !void {
     defer two.deinit();
     var one_cache = try one.cache(init.gpa);
     defer one_cache.deinit();
+    // The same patterns again, which make a set of its own.
+    var again = try Set.compile(init.gpa, &.{ "a", "b" }, .{});
+    defer again.deinit();
+    var again_cache = try again.cache(init.gpa);
+    defer again_cache.deinit();
     const past: Regex.SearchOptions = .{ .span = .{ .start = 1, .end = 4 } };
     switch (mistake) {
         .span_is_match => _ = try re.isMatch(&cache, "abc", past),
@@ -160,5 +168,8 @@ pub fn main(init: std.process.Init) !void {
             place = try Regex.compile(init.gpa, "[a-m][n-z]+", .{});
             _ = try place.automaton().?.start(&walk, .{});
         },
+        .cache_set => _ = try again.isMatch(&set_cache, "ab", .{}),
+        .patterns_set => _ = try again.matches(&again_cache, "ab", &matched, .{}),
+        .match_set => _ = again.pattern((try set.first(&set_cache, "ab", .{})).?),
     }
 }
