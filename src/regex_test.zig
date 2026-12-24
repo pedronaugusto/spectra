@@ -523,7 +523,7 @@ test "a cache's counts of work are 64 bits on every target: a store that never f
 
 /// A search's work, every engine's: the lazy DFA's bytes read and threads entered building
 /// transitions, and the PikeVM's threads entered.
-fn visited(pattern: []const u8, syntax: Syntax, haystack: []const u8) !struct { visited: usize, threads: usize } {
+fn visited(pattern: []const u8, syntax: Syntax, haystack: []const u8) !struct { visited: u64, threads: usize } {
     var re = try compiled(pattern, syntax);
     defer re.deinit();
     var cache = try re.cache(gpa);
@@ -583,7 +583,7 @@ test "passing over empty matches inside code points is linear, in every engine" 
         errdefer std.debug.print("/{s}/\n", .{case.pattern});
         var re = try compiled(case.pattern, ecma);
         defer re.deinit();
-        var work: [2]struct { find: usize, pike: usize = 0, back: usize = 0 } = undefined;
+        var work: [2]struct { find: u64, pike: u64 = 0, back: u64 = 0 } = undefined;
         for ([_]usize{ n, 4 * n }, &work) |times, *w| {
             const h = try std.mem.concat(a, u8, &.{ try repeatText(a, case.unit, times), case.tail });
             var cache = try re.cache(gpa);
@@ -719,7 +719,7 @@ test "a lazy DFA that clears too often gives up, the PikeVM searches the span fr
     defer gpa.free(big);
     var prng: std.Random.DefaultPrng = .init(0x9a7e);
     for (big) |*b| b.* = if (prng.random().boolean()) 'a' else 'b';
-    var work: [2]struct { lazy: usize, pike: usize } = undefined;
+    var work: [2]struct { lazy: u64, pike: u64 } = undefined;
     for ([_]usize{ 16 * 1024, big.len }, 0..) |n, i| {
         // A cache of its own: one that gave up already gives up at its next clear.
         var cache = try re.cache(gpa);
@@ -750,7 +750,7 @@ test "a reverse lazy DFA that gives up leaves the start to the PikeVM, over the 
     var prng: std.Random.DefaultPrng = .init(0x7e5e);
     for (big) |*b| b.* = if (prng.random().boolean()) 'a' else 'b';
     big[20] = 'a';
-    var work: [2]struct { reverse: usize, pike: usize } = undefined;
+    var work: [2]struct { reverse: u64, pike: u64 } = undefined;
     for ([_]usize{ 16 * 1024, big.len }, 0..) |n, i| {
         var cache = try re.cache(gpa);
         defer cache.deinit();
@@ -831,7 +831,7 @@ test "a store too small for the fewest states leaves the pattern no lazy DFA, an
 
 // Every match in turn, counted.
 
-const Iteration = struct { work: usize, matches: usize };
+const Iteration = struct { work: u64, matches: usize };
 
 /// Every engine's work over `findAll`, summed over its searches.
 fn iterationWork(pattern: []const u8, haystack: []const u8) !Iteration {
@@ -898,7 +898,7 @@ test "a pattern whose every match ends at the haystack's end is read back from t
     // in a cache of its own.
     var arena: std.heap.ArenaAllocator = .init(gpa);
     defer arena.deinit();
-    var work: [2]usize = undefined;
+    var work: [2]u64 = undefined;
     for ([_]usize{ 1000, 4000 }, 0..) |n, i| {
         var cache = try re.cache(gpa);
         defer cache.deinit();
@@ -933,7 +933,7 @@ test "captures are the backtracker's over the match alone where the lazy DFAs fo
     defer re.deinit();
     var arena: std.heap.ArenaAllocator = .init(gpa);
     defer arena.deinit();
-    var work: [2]usize = undefined;
+    var work: [2]u64 = undefined;
     for ([_]usize{ 1000, 4000 }, 0..) |n, i| {
         var cache = try re.cache(gpa);
         defer cache.deinit();
