@@ -248,8 +248,9 @@ do not run patterns with lookaround.
 
 **Sets.** `Set.compile` parses and translates each pattern alone, so a refusal names the pattern
 (`Diagnostics.pattern`) and its span. It then compiles them into one automaton with one match state
-per pattern. `Limits` bound the whole set: `nfa` the automaton, `cache` a `Set.Cache`, and
-`pattern` each pattern. As in regex's `RegexSet`, a set has no groups. A caller compiles the
+per pattern. `Limits` bound the whole set: `nfa` the classes of all its patterns together, then the
+automaton; `cache` a `Set.Cache`; and `pattern` each pattern. Past `nfa` the set is refused as a
+whole, naming no pattern. As in regex's `RegexSet`, a set has no groups. A caller compiles the
 pattern that matched alone to get its captures. Each query is one pass:
 
 - `isMatch`: whether some pattern matches.

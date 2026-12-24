@@ -83,6 +83,9 @@ follow [Semantic Versioning](https://semver.org/).
 - `Regex.replace` finds the groups inside a lookaround only for a function, or for a template that names one: adding
   thousands separators with `(\d)(?=(\d{3})+$)` and `$1,` no longer reads the rest of a run of digits at every match.
   `Regex.findAll` says where `Matches.nextCaptures` still does.
+- `Set.compile` holds no more for many patterns than for one: their classes are charged to `Limits.nfa` together, and
+  what each pattern's translation needs on the way is freed before the next. A set whose classes pass it is refused
+  (`nfa_too_large`, naming no pattern) before its automaton is built.
 
 ## [0.1.1] - 2026-12-20
 

@@ -4,6 +4,7 @@
 const std = @import("std");
 const shakedown = @import("shakedown");
 const Regex = @import("Regex.zig");
+const Set = @import("Set.zig");
 const Limits = @import("Limits.zig");
 const Syntax = @import("Syntax.zig");
 const pikevm = @import("pikevm.zig");
@@ -1269,6 +1270,20 @@ test "a compile holds a small multiple of its limits, whatever the pattern's lit
         } else |err| try expect.equal(error.TooLarge, err);
         try expect.equal(0, capped.held);
     }
+}
+
+test "a set's compile holds a small multiple of its limits, however many its patterns" {
+    // Each pattern's classes are translated within the limit; 300 of them are far past it.
+    const words = try repeatText(gpa, "\\w", 50);
+    defer gpa.free(words);
+    const patterns: [300][]const u8 = @splat(words);
+    var capped: Capped = .{ .child = gpa, .limit = 192 * 1024 * 1024 };
+    var diagnostics: Regex.Diagnostics = .{};
+    try expect.failure(error.TooLarge, Set.compile(capped.allocator(), &patterns, .{ .diagnostics = &diagnostics }));
+    try expect.equal(.nfa_too_large, diagnostics.reason);
+    // The set is too large, no one pattern of it.
+    try expect.equal(null, diagnostics.pattern);
+    try expect.equal(0, capped.held);
 }
 
 test "a pattern's lookarounds are charged to Limits.nfa together" {

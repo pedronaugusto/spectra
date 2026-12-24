@@ -6,8 +6,8 @@
 //! `Diagnostics.pattern`) and its span, and the patterns are compiled into one automaton with a
 //! match state each (nfa/compile.zig `compileSet`). There are no groups but the whole match, as
 //! in regex-automata's `RegexSet`: a caller compiles the pattern that matched alone for its
-//! captures. `Limits` bound the set as a whole: `nfa` the automaton, `cache` what a `Cache`
-//! holds; `pattern` each pattern.
+//! captures. `Limits` bound the set as a whole: `nfa` the patterns' classes together and the
+//! automaton, `cache` what a `Cache` holds; `pattern` each pattern.
 //!
 //! `matches` takes each pattern's matches on their own (the all kind: no thread is dropped at a
 //! match, regex's `RegexSet::matches`); `isMatch` and `first` take the patterns as one
@@ -27,6 +27,7 @@ const Ast = @import("syntax/Ast.zig");
 const parse_mod = @import("syntax/parse.zig");
 const translate_mod = @import("hir/translate.zig");
 const Hir = @import("Hir.zig");
+const Charged = @import("Charged.zig");
 const Nfa = @import("Nfa.zig");
 const compile_mod = @import("nfa/compile.zig");
 const pikevm = @import("pikevm.zig");
@@ -70,14 +71,21 @@ pub fn compile(gpa: Allocator, sources: []const []const u8, options: Options) Co
     defer scratch.deinit();
     const a = scratch.allocator();
     const hirs = try a.alloc(Hir, sources.len);
+    // What translating one pattern needs and its `Hir` does not, gone before the next one's.
+    var sets: std.heap.ArenaAllocator = .init(gpa);
+    defer sets.deinit();
+    // The patterns' classes, held together until the automaton is built: charged together, since a
+    // set of many patterns each within the limit is not within it.
+    var kept: Charged = .{ .child = a, .left = options.limits.nfa.raw() };
     for (sources, hirs, 0..) |source, *hir, i| {
         errdefer if (options.diagnostics) |d| {
-            d.pattern = @intCast(i);
+            if (!kept.over) d.pattern = @intCast(i);
         };
+        _ = sets.reset(.retain_capacity);
         const ast = try a.create(Ast);
         ast.* = try parse_mod.parse(a, source, .{ .syntax = options.syntax, .limits = options.limits, .diagnostics = options.diagnostics });
-        hir.* = try translate_mod.translate(a, ast, options.syntax, options.limits, options.diagnostics);
-        // A set searches without lookaround's rows: refused by name in the first cut.
+        hir.* = try translate_mod.translateShared(a, sets.allocator(), &kept, ast, options.syntax, options.limits, options.diagnostics);
+        // A set searches without lookaround's rows: refused by name.
         if (hir.lookarounds > 0) {
             if (options.diagnostics) |d| d.* = .{ .span = ast.node(ast.root).span, .reason = .unsupported_lookaround_in_set };
             return error.Unsupported;

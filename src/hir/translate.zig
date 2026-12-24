@@ -11,10 +11,12 @@
 //! `Limits.nfa` before it is allocated: a class's ranges are a lower bound on the automaton they
 //! become, so a pattern past the limit here is one the build would refuse later (`TooLarge`,
 //! `nfa_too_large`). The work done on sets is bounded by the same charge: each step of a set
-//! operation writes a range it was charged for, and a sort runs over ranges charged. What the
-//! pattern's own shape needs (nodes and their properties, stacks) is linear in it, bounded by
-//! `Limits.pattern`: a concatenation inside groups inside concatenations is gathered once, by the
-//! outermost.
+//! operation writes a range it was charged for, and a sort runs over ranges charged. The patterns
+//! of a set are translated one by one (`translateShared`): the charge above is each one's, the sets
+//! on the way go with the pattern that made them, and what the classes keep is charged to one more
+//! `Limits.nfa` which all of them share. What the pattern's own shape needs (nodes and their
+//! properties, stacks) is linear in it, bounded by `Limits.pattern`: a concatenation inside groups
+//! inside concatenations is gathered once, by the outermost.
 //!
 //! Without `u` or `v` ECMA-262 reads UTF-16 code units, and the haystack here is UTF-8. A code
 //! point past U+FFFF written whole is matched whole. Half of one named alone (`\uD83D`, or a
@@ -63,13 +65,27 @@ pub fn translate(arena: Allocator, ast: *const Ast, syntax: Syntax, limits: Limi
     return translateCounted(arena, ast, syntax, limits, diagnostics, &spent);
 }
 
+/// `translate` for one of many patterns held together: every set on the way to a class is in
+/// `scratch`, which nothing of the `Hir` borrows, and the classes themselves are charged to `kept`.
+/// Where it is `kept` that runs out, no one pattern is at fault and `diagnostics` gives no span.
+pub fn translateShared(arena: Allocator, scratch: Allocator, kept: *Charged, ast: *const Ast, syntax: Syntax, limits: Limits, diagnostics: ?*Diagnostics) Error!Hir {
+    var spent: usize = 0;
+    return translateIn(arena, scratch, kept, ast, syntax, limits, diagnostics, &spent);
+}
+
 /// `translate`, and in `spent` the bytes it was charged for, refused or not.
 pub fn translateCounted(arena: Allocator, ast: *const Ast, syntax: Syntax, limits: Limits, diagnostics: ?*Diagnostics, spent: *usize) Error!Hir {
-    var charged: Charged = .{ .child = arena, .left = limits.nfa.raw() };
+    return translateIn(arena, arena, null, ast, syntax, limits, diagnostics, spent);
+}
+
+/// The sets go to `scratch`; the classes stay there too where `kept` is null.
+fn translateIn(arena: Allocator, scratch: Allocator, kept: ?*Charged, ast: *const Ast, syntax: Syntax, limits: Limits, diagnostics: ?*Diagnostics, spent: *usize) Error!Hir {
+    var charged: Charged = .{ .child = scratch, .left = limits.nfa.raw() };
     defer spent.* = (limits.nfa.sub(.fromRaw(charged.left)) catch aegis.assert.never("the allocator charges no more than it was given")).raw();
     var t: Translator = .{
         .arena = arena,
         .sets = charged.allocator(),
+        .kept = if (kept) |k| k.allocator() else null,
         .ast = ast,
         .utf8 = syntax.utf8,
         .diagnostics = diagnostics,
@@ -89,6 +105,9 @@ pub fn translateCounted(arena: Allocator, ast: *const Ast, syntax: Syntax, limit
     return t.run() catch |err| switch (err) {
         error.OutOfMemory => if (charged.over) {
             if (diagnostics) |d| d.* = .{ .span = ast.node(ast.root).span, .reason = .nfa_too_large };
+            return error.TooLarge;
+        } else if (kept != null and kept.?.over) {
+            if (diagnostics) |d| d.* = .{ .reason = .nfa_too_large };
             return error.TooLarge;
         } else return error.OutOfMemory,
         else => |e| return e,
@@ -146,6 +165,8 @@ const Translator = struct {
     arena: Allocator,
     /// Every set of ranges, on the way to a class or in one: charged to `Limits.nfa`.
     sets: Allocator,
+    /// Where the classes' own ranges go, if not where the sets are.
+    kept: ?Allocator,
     ast: *const Ast,
     utf8: bool,
     diagnostics: ?*Diagnostics,
@@ -734,11 +755,11 @@ const Translator = struct {
         const items = set.items();
         if (t.codePoints()) {
             if (items.len == 1 and items[0][0] == items[0][1] and !(items[0][0] >= surrogates[0] and items[0][0] <= surrogates[1])) return t.encoded(items[0][0]);
-            return t.add(.{ .unicode_class = items });
+            return t.add(.{ .unicode_class = if (t.kept) |kept| try kept.dupe([2]u21, items) else items });
         }
         if (t.utf8 and items.len != 0 and items[items.len - 1][1] > 0x7f) return t.fail(span, .invalid_utf8_class);
         if (items.len == 1 and items[0][0] == items[0][1]) return t.add(.{ .literal = try t.arena.dupe(u8, &.{@intCast(items[0][0])}) });
-        const bytes = try t.sets.alloc([2]u8, items.len);
+        const bytes = try (t.kept orelse t.sets).alloc([2]u8, items.len);
         for (bytes, items) |*out, r| out.* = .{ @intCast(r[0]), @intCast(r[1]) };
         return t.add(.{ .byte_class = bytes });
     }
