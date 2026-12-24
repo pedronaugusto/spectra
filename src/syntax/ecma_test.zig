@@ -89,6 +89,11 @@ const cases = [_]struct { []const u8, []const u8, bool }{
     .{ "((?<a>x))|(?<a>y)", "", true },
     .{ "(?<a>x)|((?<a>y)|(?<a>z))", "", true },
     .{ "(?<a>x)|(?<b>y)(?<a>z)", "", true },
+    // Alternatives without names between ones that have them.
+    .{ "(?<a>x)|||(?<a>y)", "", true },
+    .{ "(?:(?<a>x)||y)(?<b>z)", "", true },
+    .{ "(?:(?<a>x)||y)(?<a>z)", "", false },
+    .{ "(?:x||(?<a>y))(?<a>z)", "", false },
     .{ "(?<$>a)", "", true },
     .{ "(?<_a1>a)", "", true },
     .{ "(?<1a>a)", "", false },

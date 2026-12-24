@@ -267,8 +267,12 @@ const Parser = struct {
                     try frame.alternatives.append(p.arena, try p.sequence(frame.alternative_start, frame.items.items));
                     frame.items.clearRetainingCapacity();
                     frame.alternative_start = p.at;
-                    try p.merge(&frame.finished, frame.current);
-                    frame.current.clearRetainingCapacity();
+                    // A map is read and cleared by its capacity: an alternative without names costs
+                    // nothing, however many the ones before it had.
+                    if (frame.current.count() != 0) {
+                        try p.merge(&frame.finished, frame.current);
+                        frame.current = .empty;
+                    }
                 },
                 '*', '+', '?' => {
                     p.at += 1;
