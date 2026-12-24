@@ -668,6 +668,27 @@ test "a cache holds what Limits.cache bounds: counted once, refused at compile p
     try expect.equal(.cache_too_large, d.reason);
 }
 
+test "a pattern says the bytes it holds, byte for byte what it allocated and has not freed" {
+    for ([_]struct { pattern: []const u8, syntax: Syntax = .{} }{
+        .{ .pattern = "" },
+        .{ .pattern = "a.*" },
+        .{ .pattern = "(?<year>\\d{4})-(\\d{2})(x)?" },
+        .{ .pattern = "foo|bar|quux" },
+        .{ .pattern = "(?i:sherlock|holmes|watson|moriarty|lestrade)" },
+        .{ .pattern = "\\w+ing" },
+        .{ .pattern = "\\w+@\\w+\\.com" },
+        .{ .pattern = "\\p{L}+$" },
+        .{ .pattern = "(?=(a+))(\\w)(?<=(a))", .syntax = ecma },
+        .{ .pattern = "(?<!x)(?=a(?!b))\\w+", .syntax = ecma },
+    }) |case| {
+        errdefer std.debug.print("/{s}/\n", .{case.pattern});
+        var counting: std.testing.FailingAllocator = .init(gpa, .{});
+        var re = try Regex.compile(counting.allocator(), case.pattern, .{ .syntax = case.syntax });
+        defer re.deinit();
+        try expect.equal(counting.allocated_bytes - counting.freed_bytes, re.patternBytes());
+    }
+}
+
 test "groups fit within Limits.cache" {
     // The groups are the cache's: counted among its bytes, allocated once with it, and written by
     // every search after with nothing more.

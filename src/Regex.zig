@@ -135,6 +135,19 @@ pub const Look = struct {
         gpa.free(l.bodies);
     }
 
+    fn memory(l: *const Look) usize {
+        var held = l.stream_combined.memory() + l.search_combined.memory() + l.stream.memory() + l.match.memory() + l.search.memory() + l.match_nfa.memory();
+        held += l.row_dfas.len * @sizeOf(?Scanner) + l.bodies.len * @sizeOf(?Body);
+        for (l.row_dfas) |*r| if (r.*) |*sc| {
+            held += sc.combined.memory();
+        };
+        if (l.match_dfa) |*m| held += m.combined.memory();
+        for (l.bodies) |*b| if (b.*) |*body| {
+            held += body.nfa.memory();
+        };
+        return held;
+    }
+
     fn searchCapacity(l: *const Look) usize {
         return oracle.capacityOf(&l.search, l.limit);
     }
@@ -467,6 +480,19 @@ fn cacheBytesOf(nfa: *const Nfa, dfa: ?*const lazy.Dfa, reverse: ?*const lazy.Df
     const dfas = std.math.add(usize, lazy_bytes, reverse_bytes) catch return null;
     const engines_bytes = std.math.add(usize, pike, std.math.add(usize, dfas, back_bytes) catch return null) catch return null;
     return std.math.add(usize, engines_bytes, group_bytes) catch null;
+}
+
+/// The bytes this compiled pattern holds beyond itself, a `Cache` of it apart (`cacheBytes`): the
+/// same for a pattern and its options whatever allocator it was compiled with.
+pub fn patternBytes(re: *const Regex) usize {
+    var held = re.nfa.memory();
+    if (re.reverse) |*r| held += r.nfa.memory();
+    if (re.onepass) |*d| held += d.bytes();
+    if (re.prefilter) |*p| held += p.memory();
+    if (re.suffix) |*s| held += s.prefilter.memory();
+    if (re.inner) |*i| held += i.prefilter.memory() + i.nfa.memory();
+    if (re.look) |*l| held += l.memory();
+    return held;
 }
 
 /// The bytes a `Cache` of this pattern allocates, every engine's and its groups': what

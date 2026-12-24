@@ -37,6 +37,10 @@ follow [Semantic Versioning](https://semver.org/).
 - `syntax.Reason.ascii_class_invalid`, which no pattern gave: `[[:name:]]` with a name that is none opens a class of
   its characters, as in regex-syntax.
 
+### Added
+
+- `Regex.patternBytes`: the memory a compiled pattern holds, its caches' apart, the same whatever allocator it was compiled with.
+
 ### Fixed
 
 - `cacheBytes` and `Limits.cache` count every byte the cache of a pattern with lookaround allocates, and `Limits.cache`

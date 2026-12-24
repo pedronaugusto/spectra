@@ -944,6 +944,12 @@ pub const Combined = struct {
         return .{ .main_states = c.main_states, .lane_starts = c.lane_starts, .lane_match = c.lane_match, .column_bit = c.column_bit, .column_rows = c.column_rows };
     }
 
+    /// The bytes it holds.
+    pub fn memory(c: *const Combined) usize {
+        return c.nfa.memory() + c.lane_starts.len * @sizeOf(Nfa.StateId) + c.lane_match.len * @sizeOf(?Nfa.StateId) +
+            c.column_bit.len * @sizeOf(?u3) + c.column_rows.len * @sizeOf(u32);
+    }
+
     pub fn deinit(c: *Combined, gpa: Allocator) void {
         c.nfa.deinit(gpa);
         gpa.free(c.lane_starts);

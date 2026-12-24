@@ -79,6 +79,15 @@ pub const Plan = struct {
         p.* = undefined;
     }
 
+    /// The bytes it holds: its rows, and the automata it owns.
+    pub fn memory(p: *const Plan) usize {
+        var held = p.rows.len * @sizeOf(Row);
+        if (p.owns) for (p.rows) |*r| {
+            held += r.nfa.memory();
+        };
+        return held;
+    }
+
     /// The same automata with rows stored or streamed as `layout` says: a plan for another kind
     /// of search, freed before `p`.
     pub fn view(p: *const Plan, gpa: Allocator, layout: Layout) Allocator.Error!Plan {
