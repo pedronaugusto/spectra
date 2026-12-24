@@ -78,7 +78,7 @@ const Parser = struct {
     class_items: std.ArrayList(Ast.ClassItem) = .empty,
     children: std.ArrayList(Ast.Index) = .empty,
     captures: u32 = 0,
-    names: std.ArrayList([]const u8) = .empty,
+    names: std.StringHashMapUnmanaged(void) = .empty,
 
     fn fail(p: *Parser, start: u32, stop: u32, reason: Reason) error{Invalid} {
         if (p.diagnostics) |d| d.* = .{ .span = .{ .start = start, .end = stop }, .reason = reason };
@@ -256,8 +256,7 @@ const Parser = struct {
             p.at += if (p.peek() == 'P') 2 else 1;
             const name_start = p.at;
             const name = try p.groupName();
-            for (p.names.items) |known| if (std.mem.eql(u8, known, name)) return p.fail(name_start, p.at - 1, .group_name_duplicate);
-            try p.names.append(p.arena, name);
+            if ((try p.names.getOrPut(p.arena, name)).found_existing) return p.fail(name_start, p.at - 1, .group_name_duplicate);
             p.captures += 1;
             return .{ .open = start, .group = .{ .capture = .{ .index = p.captures, .name = name } }, .alternative_start = p.at, .ignore_whitespace = frame.ignore_whitespace };
         }
@@ -694,19 +693,18 @@ const Parser = struct {
         return .{ .negated = level.negated, .items = try p.flush(level) };
     }
 
-    /// `[:name:]` or `[:^name:]` at the cursor, taken; null where the `[` is something else.
+    /// `[:name:]` or `[:^name:]` at the cursor, taken; null where the `[` is something else. It
+    /// reads no further than the letters that would be the name: a class may hold many `[:`.
     fn asciiClass(p: *Parser) Error!?Ast.Ascii {
         if (!p.startsWith("[:")) return null;
         const rest = p.pattern[p.at + 2 ..];
-        const close = std.mem.find(u8, rest, ":]") orelse return null;
-        var name = rest[0..close];
-        var negated = false;
-        if (name.len != 0 and name[0] == '^') {
-            negated = true;
-            name = name[1..];
-        }
-        const class_kind = std.meta.stringToEnum(Ast.AsciiClass, name) orelse return null;
-        p.at += @intCast(2 + close + 2);
+        const negated = std.mem.startsWith(u8, rest, "^");
+        const from: usize = @intFromBool(negated);
+        var to = from;
+        while (to < rest.len and std.ascii.isAlphabetic(rest[to])) to += 1;
+        if (!std.mem.startsWith(u8, rest[to..], ":]")) return null;
+        const class_kind = std.meta.stringToEnum(Ast.AsciiClass, rest[from..to]) orelse return null;
+        p.at += @intCast(2 + to + 2);
         return .{ .class = class_kind, .negated = negated };
     }
 

@@ -86,6 +86,8 @@ follow [Semantic Versioning](https://semver.org/).
 - `Set.compile` holds no more for many patterns than for one: their classes are charged to `Limits.nfa` together, and
   what each pattern's translation needs on the way is freed before the next. A set whose classes pass it is refused
   (`nfa_too_large`, naming no pattern) before its automaton is built.
+- Parsing takes time linear in the pattern where a Rust class holds many `[:` that begin no `[:alpha:]`, and where a
+  pattern of either dialect names many groups.
 
 ## [0.1.1] - 2026-12-20
 

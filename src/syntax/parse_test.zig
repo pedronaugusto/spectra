@@ -135,6 +135,12 @@ test "the grammar's forms parse to their shapes" {
         .{ "[a[--b]]", "[a[--b]]" },
         .{ "[-&&[a-z]]", "[(- intersection [a-z])]" },
         .{ "[[:alpha:][:^digit:]]", "[[:alpha:][:^digit:]]" },
+        // A `[:` that no name and `:]` follow opens a class of its own.
+        .{ "[[:a]]", "[[:a]]" },
+        .{ "[[:a][:digit:]]", "[[:a][:digit:]]" },
+        .{ "[[:^alpha]]", "[[:^alpha]]" },
+        .{ "[[:alphas:]]", "[[:alphas:]]" },
+        .{ "[[:a b:]]", "[[:a b:]]" },
         .{ "[a[b-c]]", "[a[b-c]]" },
         .{ "[a-z&&[^aeiou]]", "[(a-z intersection [^aeiou])]" },
         .{ "[a-z--b~~c]", "[((a-z difference b) symmetric_difference c)]" },
