@@ -125,7 +125,7 @@ test "every match in turn, anchored: the one after an empty match starts a chara
         // One, two, three and four bytes on.
         for ([_][]const u8{ "b", "\u{e9}", "\u{2603}", "\u{1f600}" }) |character| {
             var buffer: [8]u8 = undefined;
-            const haystack = try std.fmt.bufPrint(&buffer, "{s}a", .{character});
+            const haystack = try std.mem.print(&buffer, "{s}a", .{character});
             const first: Regex.Span = .{ .start = 0, .end = 0 };
             // Rust's next search starts one byte on, where nothing matches inside a character.
             const ends = syntax.dialect == .rust and character.len > 1;
