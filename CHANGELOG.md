@@ -6,6 +6,8 @@ follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-25
+
 ### Breaking
 
 - `Regex.compile`, `Set.compile`, `syntax.parse` and `ecmascript.validate` take `[]const u8`:
@@ -40,6 +42,10 @@ follow [Semantic Versioning](https://semver.org/).
   takes them from the calls that make them writes nothing else. `Regex.Look.capacity` is `limit`, `Automaton.Cache.dfa`
   is `owner`, `Regex.Cache.look_bodies` holds a `Regex.Cache.Body` for each, and `Regex.Matches.rows`,
   `Regex.Splits.started` and `Regex.Splits.groups` are gone.
+
+### Changed
+
+- Pins aegis 0.6.0, xenoglyph 0.7.0 and ladar 0.1.3.
 
 ### Removed
 
