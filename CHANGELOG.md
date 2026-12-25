@@ -10,19 +10,25 @@ follow [Semantic Versioning](https://semver.org/).
 
 - `Regex.compile`, `Set.compile`, `syntax.parse` and `ecmascript.validate` take `[]const u8`:
   `Regex.compile(gpa, "a+", .{})`.
-- `Options.diagnostic` is `diagnostics`, and `Diagnostic` (`Regex`'s and `syntax`'s) is `Diagnostics`.
+- `Regex.Options.diagnostic` and `Set.Options.diagnostic` are `diagnostics`, and `Regex.Diagnostic` and
+  `syntax.Diagnostic` are `Diagnostics`, with the fields they had (`Regex.Diagnostic.span`, `Regex.Diagnostic.reason`,
+  `Regex.Diagnostic.pattern`, `syntax.Diagnostic.span`, `syntax.Diagnostic.reason`, `syntax.Diagnostic.pattern`).
 - `ecmascript.validate` and `syntax.parse` take options (`ValidateOptions`, `ParseOptions`) in place of their limits,
   syntax and diagnostic arguments.
-- `Regex.find`, `captures`, `Set.isMatch`, `matches` and `first` take a haystack and `SearchOptions` (`span`, and
-  `anchored`: `no`, `start` or `both`); `Input` is gone: `re.find(&cache, haystack, .{})`, and `.{ .anchored = .both }`
-  where `whole` was set.
-- `Regex.isMatch` and `findAll` take `SearchOptions` last.
+- `Regex.find`, `Regex.captures`, `Set.isMatch`, `Set.matches` and `Set.first` take a haystack, and `SearchOptions` last
+  (`span`, and `anchored`: `no`, `start` or `both`); `Regex.Input` and `Set.Input` are gone:
+  `re.find(&cache, haystack, .{})`, with `.{ .anchored = .start }` where `anchored` was set and `.{ .anchored = .both }`
+  where `whole` was. Where `earliest` was, call `isMatch` (`Regex.Input.haystack`, `Regex.Input.span`,
+  `Regex.Input.anchored`, `Regex.Input.earliest`, `Regex.Input.whole`, `Regex.Input.of`, `Regex.Input.startAnchored`,
+  `Set.Input.haystack`, `Set.Input.span`, `Set.Input.anchored`, `Set.Input.earliest`, `Set.Input.whole`, `Set.Input.of`,
+  `Set.Input.startAnchored`).
+- `Regex.isMatch` and `Regex.findAll` take `SearchOptions` last.
 - `Regex.findAllIn` is `findAll` with `span` or `anchored`. Anchored at `both`, it gives one match at most, the
   span's, in either dialect.
-- `Regex.captures` and `Matches.nextCaptures` return the match's groups (`Groups`, null for no match), which live in
-  the cache until its next search, in place of filling a slice of `captureCount()` spans. The cache allocates them
+- `Regex.captures` and `Regex.Matches.nextCaptures` return the match's groups (`Groups`, null for no match), which live
+  in the cache until its next search, in place of filling a slice of `captureCount()` spans. The cache allocates them
   once; `cacheBytes` and `Limits.cache` count them.
-- `Regex.replace` and `split` take no slice of groups; `limit` is in their options: `.{ .limit = 1 }`.
+- `Regex.replace` and `Regex.split` take no slice of groups; `limit` is in their options: `.{ .limit = 1 }`.
 - In the Rust dialect `\p{^Greek}` is refused, as Rust's `regex` refuses it: no property has that name
   (`unicode_property_unknown`). Write `\P{Greek}`.
 - A cache serves one iteration at a time, checked in every build: `Matches`, `Splits` and `replace` refuse to go on
@@ -30,12 +36,16 @@ follow [Semantic Versioning](https://semver.org/).
 - A cache serves the `Regex` it was made for, checked in every build: a search with a cache of another one, the same
   pattern compiled twice among them, is refused. An `Automaton.Cache` is held the same way to its pattern or set, whose
   identity `Automaton.of` takes.
+- What a `Regex.Cache`, a `Regex.Look`, an `Automaton` and an iteration hold for themselves has changed; a program that
+  takes them from the calls that make them writes nothing else. `Regex.Look.capacity` is `limit`, `Automaton.Cache.dfa`
+  is `owner`, `Regex.Cache.look_bodies` holds a `Regex.Cache.Body` for each, and `Regex.Matches.rows`,
+  `Regex.Splits.started` and `Regex.Splits.groups` are gone.
 
 ### Removed
 
 - `Limits.dense_dfa`, which bounded nothing: spectra builds no dense DFA.
 - `syntax.Reason.ascii_class_invalid`, which no pattern gave: `[[:name:]]` with a name that is none opens a class of
-  its characters, as in regex-syntax.
+  its characters, as in regex-syntax. A switch over `syntax.Reason` drops its arm.
 
 ### Added
 
