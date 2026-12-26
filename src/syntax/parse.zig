@@ -608,6 +608,8 @@ const Parser = struct {
                 p.at += 1;
                 p.skipIgnored(ignore_whitespace);
                 const end_at = p.at;
+                // `joinsRange` read into a comment, which can run to the pattern's end.
+                if (p.atEnd()) return p.fail(levels.items[0].start, p.at, .unclosed_class);
                 const last = try p.classAtom(ignore_whitespace);
                 const low = rangeEnd(first) orelse return p.fail(at, first_end, .class_range_bad_end);
                 const high = rangeEnd(last) orelse return p.fail(end_at, p.at, .class_range_bad_end);
