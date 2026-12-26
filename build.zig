@@ -100,6 +100,9 @@ pub fn dev(b: *std.Build, tools: type) void {
         test_step.dependOn(&teddy_run.step);
         teddy_step.dependOn(&teddy_run.step);
     } else teddy_step.dependOn(&b.addFail("teddy-avx2 is the Teddy on AVX2 job's build: run it with -Dteddy-avx2=true").step);
+    // A project that depends on spectra by path, with aegis, xenoglyph and ladar to fetch: the
+    // build a consumer gets.
+    tools.preflight.addConsumerCheck(b, p, .{ .package = "spectra", .program = p.path("ci/consumer.zig") });
     // The release tier runs every property under Zig's fuzzer (each shakedown property is a
     // fuzz target: the parsers, translation, compilation and every engine against its oracle)
     // and the suite with safety on.
@@ -114,9 +117,6 @@ pub fn dev(b: *std.Build, tools: type) void {
             .optimize = optimize,
         },
     });
-    // A project that depends on spectra by path, with aegis, xenoglyph and ladar to fetch: the
-    // build a consumer gets.
-    tools.preflight.addConsumerCheck(b, p, .{ .package = "spectra", .program = p.path("ci/consumer.zig") });
 }
 
 /// The tests' module. `mistakes` is the program the suite runs to see a caller's mistake stopped.

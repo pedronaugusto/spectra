@@ -1,36 +1,13 @@
 {
   "site": {"description": "Regular expressions for Zig in linear time", "category": "text", "license": "MIT"},
   "policy": "family",
-  "sources": [
-    "src"
-  ],
-  "test_roots": [
-    "src/tests.zig"
-  ],
-  "test_support": [
-    "src/testing/**",
-    "src/**/*_test.zig"
-  ],
   "test_dependencies": [
     "shakedown"
-  ],
-  "extra_checks": [
-    [
-      "zig",
-      "build",
-      "check-consumer"
-    ]
   ],
   "shipped": {
     "LICENSES": "the MIT and BSD licences of the Rust regex code src/hir translates and of the RE2 and test262 material the tests carry: those licences ask that they travel with copies of the code"
   },
-  "function_exceptions": {},
   "layout_exceptions": {},
-  "glint_paths": [
-    "src",
-    "build.zig",
-    "bench"
-  ],
   "docs": {
     "zig build docs -- usage": {
       "source": "examples/usage.zig",

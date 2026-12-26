@@ -1,4 +1,5 @@
 {
+  "profile": "strict",
   "seams": [
     {
       "file": "src/kernels/x86_ssse3.zig",
