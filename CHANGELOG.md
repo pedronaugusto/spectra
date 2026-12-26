@@ -6,6 +6,13 @@ follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-26
+
+### Fixed
+
+- A class under `x` that ends in a comment where a range's second end belongs (`(?x)[a-#z`) is refused as `unclosed_class`.
+  The parser read past the pattern's end: a panic in a safe build.
+
 ## [0.2.0] - 2026-12-25
 
 ### Breaking
