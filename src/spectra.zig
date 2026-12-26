@@ -5,6 +5,8 @@ pub const Limits = @import("Limits.zig");
 pub const Regex = @import("Regex.zig");
 pub const Set = @import("Set.zig");
 pub const Automaton = @import("Automaton.zig");
+/// A pattern parsed and not compiled: its tree, each node with its place in the
+/// pattern, for tools that read, check or translate patterns.
 pub const syntax = struct {
     pub const Ast = @import("syntax/Ast.zig");
     pub const parse = @import("syntax/parse.zig").parse;
