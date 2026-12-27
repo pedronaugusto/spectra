@@ -8,11 +8,11 @@ name at compile what it cannot run in linear time, never running it slowly.
 
 ## Install
 
-Requires Zig 0.17.1. Fetch with `zig fetch --save git+https://github.com/pedronaugusto/spectra`, then obtain the
-`spectra` module through `b.dependency` and add it to your executable's imports. spectra depends on
+Requires Zig 0.17.1. Fetch with `zig fetch --save "git+https://github.com/pedronaugusto/spectra#v0.2.1"`, then
+obtain the `spectra` module through `b.dependency` and add it to your executable's imports. spectra depends on
 [aegis](https://github.com/pedronaugusto/aegis), [xenoglyph](https://github.com/pedronaugusto/xenoglyph) (Unicode
-data) and [ladar](https://github.com/pedronaugusto/ladar) (which SIMD instructions the CPU has). See
-[the design](docs/design.md) for the engines, their bounds and how they are tested.
+data) and [ladar](https://github.com/pedronaugusto/ladar) (which SIMD instructions the CPU has). See [the
+design](docs/design.md) for the engines, their bounds and how they are tested.
 
 ## Usage
 
