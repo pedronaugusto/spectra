@@ -313,7 +313,8 @@ fn anyAgreement(_: void, case: *shakedown.Case) !void {
     const store = stores[shakedown.gen.intRange(s, usize, 0, stores.len - 1)];
     // The backtracker's bits and stack, small enough at times that a span is too long for them
     // or the stack fills.
-    // The three small ones are counted in stack entries, whose size follows the word: four, one and one.
+    // The three small ones are counted in stack entries, whose size follows the word: the stack is
+    // a quarter of the budget, so it holds four, one and one.
     const budgets = [_]usize{ 256 << 10, 4 << 10, 16 * @sizeOf(bounded.Job), 5 * @sizeOf(bounded.Job), 4 * @sizeOf(bounded.Job) };
     const budget = budgets[shakedown.gen.intRange(s, usize, 0, budgets.len - 1)];
     var re = Regex.compile(case.gpa, pattern, .{ .syntax = syntax, .limits = .{ .lazy_dfa = .fromRaw(store), .backtrack = .fromRaw(budget) } }) catch |err| switch (err) {
