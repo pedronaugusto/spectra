@@ -313,7 +313,8 @@ fn anyAgreement(_: void, case: *shakedown.Case) !void {
     const store = stores[shakedown.gen.intRange(s, usize, 0, stores.len - 1)];
     // The backtracker's bits and stack, small enough at times that a span is too long for them
     // or the stack fills.
-    const budgets = [_]usize{ 256 << 10, 4 << 10, 512, 160, 128 };
+    // The three small ones are counted in stack entries, whose size follows the word: four, one and one.
+    const budgets = [_]usize{ 256 << 10, 4 << 10, 16 * @sizeOf(bounded.Job), 5 * @sizeOf(bounded.Job), 4 * @sizeOf(bounded.Job) };
     const budget = budgets[shakedown.gen.intRange(s, usize, 0, budgets.len - 1)];
     var re = Regex.compile(case.gpa, pattern, .{ .syntax = syntax, .limits = .{ .lazy_dfa = .fromRaw(store), .backtrack = .fromRaw(budget) } }) catch |err| switch (err) {
         error.Invalid, error.Unsupported, error.TooLarge => return,
@@ -659,12 +660,12 @@ test "a cache holds what Limits.cache bounds: counted once, refused at compile p
     try expect.equal(.cache_too_large, d.reason);
 
     // Many groups in a row: the slot tables grow as states times groups. 300 fit the default,
-    // 500 do not.
+    // 800 do not, on a 32-bit machine too, where a slot is half the bytes.
     var a: std.heap.ArenaAllocator = .init(testing.allocator);
     defer a.deinit();
     var few = try Regex.compile(testing.allocator, try repeatText(a.allocator(), "(a)", 300), .{});
     few.deinit();
-    try expect.failure(error.TooLarge, Regex.compile(testing.allocator, try repeatText(a.allocator(), "(a)", 500), .{ .diagnostics = &d }));
+    try expect.failure(error.TooLarge, Regex.compile(testing.allocator, try repeatText(a.allocator(), "(a)", 800), .{ .diagnostics = &d }));
     try expect.equal(.cache_too_large, d.reason);
 }
 
