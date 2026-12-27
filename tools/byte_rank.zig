@@ -31,7 +31,7 @@ pub fn main(init: std.process.Init) !void {
     var rank: [256]u8 = undefined;
     for (order, 0..) |b, r| rank[b] = @intCast(r);
     var buf: [4096]u8 = undefined;
-    var out = std.Io.File.stdout().writer(io, &buf);
+    var out = std.Io.File.stdout().writerStreaming(io, &buf);
     const w = &out.interface;
     try w.writeAll(
         \\//! Each byte's rank by how often it occurs, 0 the rarest: measured by tools/byte_rank.zig
