@@ -102,6 +102,21 @@ grammar and says whether a pattern is valid, whether or not spectra runs it. JSO
 
 Rust's syntax has no lookaround.
 
+**Text as a pattern.** `escape` writes a pattern that matches one text and nothing else. It has one
+spelling for both dialects and every flag a pattern may be read under, so a caller that joins
+escaped text into a larger pattern does not first ask which flags are on: the syntax characters
+take a backslash; other ASCII punctuation, spaces and controls are `\xHH`, which `x` does not skip,
+`v` does not reserve and a class does not read as a range; and the line and direction marks past
+ASCII that `x` skips are `\uXXXX`. Letters, digits, `_` and the rest of Unicode stand as they are.
+
+**Where lines end.** `Syntax.line_terminator` is the byte Rust's `.` leaves out and its `(?m)` `^` and
+`$` hold beside: `\n` unless a caller's records end in another, a NUL say. It is one byte carried from
+the syntax into the automaton (`Nfa.line_terminator`), which every engine's assertions read. The
+lazy DFA tells one kind of byte before a position from another, so where the byte is also a word byte
+beside a `\b`, or stands beside `R`'s own two, the pattern goes without one. `R` keeps its lines. A
+byte past ASCII is no character of UTF-8 and is refused where the haystack is UTF-8, and for a `.` that
+reads code points. ECMA-262 fixes its line ends, so there the option is refused.
+
 ## Engines
 
 - **PikeVM** (`pikevm.zig`): every thread in lockstep, one step per byte, captures in slots. Each
@@ -251,8 +266,7 @@ do not run patterns with lookaround.
 (`Diagnostics.pattern`) and its span. It then compiles them into one automaton with one match state
 per pattern. `Limits` bound the whole set: `nfa` the classes of all its patterns together, then the
 automaton; `cache` a `Set.Cache`; and `pattern` each pattern. Past `nfa` the set is refused as a
-whole, naming no pattern. As in regex's `RegexSet`, a set has no groups. A caller compiles the
-pattern that matched alone to get its captures. Each query is one pass:
+whole, naming no pattern. The set's own automaton has no groups. Each query is one pass:
 
 - `isMatch`: whether some pattern matches.
 - `matches(out)`: every pattern with a match, each pattern's matches taken on their own, into a
@@ -260,6 +274,16 @@ pattern that matched alone to get its captures. Each query is one pass:
   give the lowest and highest.
 - `first`: the leftmost-first match over the patterns as one alternation in index order, with its
   pattern.
+- `findAll`: every such match in turn, by the rules a `Regex`'s are (`Iteration.zig` holds them for both),
+  so in the order of their places.
+
+**Groups.** `groups` gives the groups of a match the set found, however it found it. A slot for every
+group of every pattern in every thread of the set's automaton would make each search pay for all of
+them; instead `Options.groups` keeps each pattern's own automaton beside the set's, and one PikeVM,
+sized to the largest, runs the one that matched over the match alone. That run counts only what covers
+the match, so it finds the preferred way to match it, which is the way the search took. A set
+compiled without the option holds none of this. The automata are charged to `Limits.nfa` together, and
+the PikeVM and the groups to `Limits.cache`.
 
 Two lazy DFAs answer a set. One is of the **all** kind: no thread is dropped at a match, and a
 state's match is the set of patterns it reached. It serves `matches`, `isMatch` (stopping at the
@@ -291,6 +315,59 @@ give-up rule. `Automaton.zig`'s doc gives the recovery recipe, and the tests dri
 re-walk the path from `start` while the re-walks stay within ten times the bytes stepped. Otherwise,
 and on `GaveUp`, answer with searches anchored at both ends (`SearchOptions.anchored` of `both`) and
 stop pruning. The automaton runs on the searches' transition code, not on a second DFA.
+
+## Which match
+
+A search gives the leftmost match, and of those that start there the one the pattern prefers.
+`Options.matching` of `leftmost_longest` gives the longest instead, for `find`, `findAll`, `captures`,
+`replace`, `split`, a set's `first` and `findAll`, and a stream. The leftmost start is the same either way, so
+the engines that find it are the same; from there the lazy DFA of the all kind, anchored, reads until no
+thread is left, and its last match is the longest, or the PikeVM does (`pikevm.Steps`), dropping at a match
+only what started later. The groups are the preferred way to match that span. POSIX's own rule for
+groups, each subexpression longest in turn, is not offered: it is another matcher. A set's longest
+match is the lowest pattern's of those that reach as far. The second store is in the `Cache` only
+where the option is set.
+
+**Overlapping matches.** Every pair of a start and an end that matches may be the square of the
+haystack, so no linear search lists them. `overlapping` gives, at each place where some match ends, the
+longest match that ends there, for each pattern of a set: at most one per position and pattern, enough to
+know every end and all the text any match covers. They come in the order of their ends; at one end, of
+their starts; at one start, of their patterns. One PikeVM pass of the all kind finds them: threads stay
+in the order they started, so the first to enter a state started earliest, and a state's future does not
+depend on its start. The iteration keeps its place in the cache's thread lists between calls.
+
+## A haystack in pieces
+
+`Regex.stream` and `Set.stream` search a haystack that comes a piece at a time (`Stream.zig`). `feed` takes a
+piece, `next` gives the matches it completes, and `finish` says there is no more, since a match at the end,
+`$` and `\b` there need to know. The matches are exactly `findAll`'s on the whole, wherever it is cut, and
+their positions count from its start.
+
+The PikeVM carries each thread's slots, so where a match began is known without the bytes that began it.
+That is why a stream runs on the PikeVM alone: the lazy DFAs find a start by reading back. What must be
+kept is less than the match:
+
+- up to four bytes before the position, for what `^`, `\b` and a code point's encoding read behind;
+- up to four after it, so a position is taken only when what an assertion reads ahead has come;
+- where a match is found and a preferred one may still outrun it, the bytes since its end, which the
+  next search reads again;
+- with `StreamOptions.text`, the bytes since the earliest start still alive, so a match's text is at hand.
+
+The last two have no bound of their own (`a(?:.*b)?` on one long line), so the caller gives it:
+`StreamOptions.window`. Past it, the stream stops with `error.WindowTooSmall`. Whether it does depends on the
+haystack and never on the cuts. The window's store is twice the bound, so bytes are moved at most once
+for each time they are read. Each position is stepped once, and once more for each time a match gives its
+bytes back: `findAll`'s bound, over the haystack. Lookaround needs rows over the whole haystack, and a pattern with
+one is refused.
+
+## Typed groups
+
+`Fields(T, pattern)` reads a match's named groups into the struct `T`: a field takes the group of its name,
+as bytes, a span, a number, an enum's tag, or what a type's own `parse` makes of the bytes; an optional one may
+take no part. Where the pattern is known at compile time, a field that no group is named for stops the
+compile. That check looks for the group's opening, `(?<name>` or `(?P<name>`, unescaped; it does not parse, so
+it never refuses a right pattern, and what it lets through (a name inside a class) `of` finds, which
+holds the names against the compiled pattern once. `read` then allocates nothing.
 
 ## Where a search looks, and what it leaves
 
@@ -433,7 +510,6 @@ kernel module with that module's instructions.
 
 ## Not offered
 
-spectra does not offer leftmost-longest matching, dense DFAs built ahead or written as tables at
-build time, streaming search across chunks of a reader, or grapheme clusters (`\X`) and UTS #18
-level 2. Backreferences, recursion, conditionals and atomic groups are not regular. Backreferences
+spectra does not offer dense DFAs built ahead or written as tables at build time, groups by POSIX's
+rule, or grapheme clusters (`\X`) and UTS #18 level 2. Backreferences, recursion, conditionals and atomic groups are not regular. Backreferences
 are refused by name, and spectra never runs them on an unbounded backtracker.
