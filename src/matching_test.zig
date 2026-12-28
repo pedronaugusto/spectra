@@ -232,7 +232,8 @@ fn anySet(_: void, case: *shakedown.Case) !void {
     const h = t.haystack;
     for ([_]Limits{ .{}, pikevm_alone }) |limits| {
         var set = Set.compile(case.gpa, t.patterns, .{ .syntax = t.syntax, .limits = limits, .matching = .leftmost_longest }) catch |err| switch (err) {
-            error.TooLarge => return,
+            // Unsupported: a set takes no lookaround, which the grammar writes.
+            error.TooLarge, error.Unsupported => return,
             else => return err,
         };
         defer set.deinit();

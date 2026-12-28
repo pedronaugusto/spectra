@@ -142,7 +142,7 @@ pub fn dev(b: *std.Build, tools: type) void {
 /// What each case of src/testing/fields_rejected.zig is refused with.
 const fields_rejections = [_][]const u8{
     "a match is read into a struct, not u8",
-    "a match is read into a struct with names, not ",
+    "a match is read into a struct with names, not struct { u8 }",
     "field 'a': no group of the pattern has its name",
     "field 'a': a group is not read as void without a `parse` of its own",
 };

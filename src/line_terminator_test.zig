@@ -158,7 +158,9 @@ fn anyLine(_: void, case: *shakedown.Case) !void {
     try grammar.write(s, &pattern, a, 3);
     const lines = [_]u8{ 0, ';', 'b', '\r', ' ' };
     const line = lines[shakedown.gen.intRange(s, usize, 0, lines.len - 1)];
-    const syntax: Syntax = .{ .line_terminator = line, .multi_line = true, .unicode = shakedown.gen.boolean(s) };
+    const unicode = shakedown.gen.boolean(s);
+    // A `.` that takes one byte is refused where a match must be UTF-8.
+    const syntax: Syntax = .{ .line_terminator = line, .multi_line = true, .unicode = unicode, .utf8 = unicode };
     var haystack: std.ArrayList(u8) = .empty;
     for (0..shakedown.gen.intRange(s, usize, 0, 12)) |_| {
         const units = [_]u8{ 'a', 'b', '\n', line, line };

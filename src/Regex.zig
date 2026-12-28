@@ -1226,6 +1226,7 @@ fn longestEnd(re: *const Regex, c: *Cache, input: Input, start: usize) usize {
     ahead.span.start = start;
     ahead.anchored = true;
     if (re.longestDfa()) |d| {
+        // glint-ignore: Z026 -- the PikeVM below searches what a DFA quits on or gives up
         if (lazy.search(&re.nfa, d, &c.longest.?, ahead)) |end| {
             return end orelse aegis.assert.never("a match starts where one was found");
         } else |_| {}
