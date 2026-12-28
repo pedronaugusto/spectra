@@ -189,7 +189,8 @@ fn cacheBytesOf(nfa: *const Nfa, all: ?lazy.Dfa, leftmost: ?lazy.Dfa, captors: [
 }
 
 /// The engines the set has: the PikeVM always, and each lazy DFA unless its store cannot hold the
-/// fewest states a search needs.
+/// fewest states a search needs, or the set's line end is a byte its assertions tell apart otherwise
+/// (`Regex.Engines`).
 pub const Engines = struct { pikevm: bool = true, all: bool, leftmost: bool };
 
 /// The stepping automaton over the set (Automaton.zig): `patterns` says which matched. Null where

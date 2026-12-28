@@ -562,7 +562,8 @@ pub fn longestHaystack(re: *const Regex, search: Search) ?usize {
 }
 
 /// The engines the compiled pattern has. The PikeVM always; the lazy DFA unless its store
-/// (`Limits.lazy_dfa`) cannot hold the fewest states a search needs; the reverse lazy DFA with
+/// (`Limits.lazy_dfa`) cannot hold the fewest states a search needs, or `Syntax.line_terminator` is a
+/// byte its assertions tell apart otherwise (a word byte beside `\b`); the reverse lazy DFA with
 /// it, unless its automaton passes `Limits.nfa` or its store is as short; the bounded
 /// backtracker unless `Limits.backtrack` holds no position; the one-pass DFA where the pattern
 /// is one-pass and its table fits `Limits.onepass`; a prefilter where the pattern's literals
