@@ -75,6 +75,8 @@ inner: ?Inner,
 stepper: ?lazy.Dfa = null,
 /// Lookaround's oracle, where the pattern holds a lookaround: null otherwise.
 look: ?Look = null,
+/// Which of the leftmost matches a search gives.
+matching: Matching = .leftmost_first,
 /// The pattern's dialect, which says how a replacement template names groups and how `split`
 /// splits.
 dialect: Syntax.Dialect = .rust,
@@ -182,9 +184,22 @@ pub const Options = struct {
     limits: Limits = .{},
     /// Where a refused pattern was refused, and why.
     diagnostics: ?*Diagnostics = null,
+    matching: Matching = .leftmost_first,
     /// Whether searches skip ahead with a prefilter where the pattern's literals give one: off
     /// only to compare the paths.
     prefilter: bool = true,
+};
+
+/// Which match a search gives, of those that start where the leftmost does.
+pub const Matching = enum {
+    /// The one the pattern prefers: its first alternative that leads to a match, its greedy
+    /// repetitions as long and its lazy ones as short as they can be. What Rust's `regex` and
+    /// backtracking engines report.
+    leftmost_first,
+    /// The longest: `a|ab` on "ab" gives "ab". Its groups are the preferred way to match all of it,
+    /// which is not POSIX's rule for them. A search reads on from where the preferred match starts,
+    /// at most the haystack once more; a `Cache` holds one more lazy DFA's states (`Limits.lazy_dfa`).
+    leftmost_longest,
 };
 
 pub const CompileError = error{ OutOfMemory, Invalid, Unsupported, TooLarge };
@@ -234,12 +249,13 @@ pub fn compile(gpa: Allocator, pattern: []const u8, options: Options) CompileErr
     errdefer if (inner) |*i| i.deinit(gpa);
     if (inner != null) strategy = .reverse_inner;
     // What each search's cache would hold, refused before any is made.
-    if (aegis.units.Bytes(usize).fromRaw(cacheBytesOf(&nfa, if (dfa) |*d| d else null, if (reverse) |*r| &r.dfa else null, backtracker, if (inner) |*i| &i.dfa else null) orelse std.math.maxInt(usize)).compare(options.limits.cache) == .gt) {
+    const stepper = lazy.build(&nfa, options.limits.lazy_dfa.raw(), .forward, .all);
+    const longest: ?*const lazy.Dfa = if (options.matching == .leftmost_longest) (if (stepper) |*d| d else null) else null;
+    if (aegis.units.Bytes(usize).fromRaw(cacheBytesOf(&nfa, if (dfa) |*d| d else null, if (reverse) |*r| &r.dfa else null, backtracker, if (inner) |*i| &i.dfa else null, longest) orelse std.math.maxInt(usize)).compare(options.limits.cache) == .gt) {
         if (options.diagnostics) |d| d.* = .{ .span = whole, .reason = .cache_too_large };
         return error.TooLarge;
     }
-    const stepper = lazy.build(&nfa, options.limits.lazy_dfa.raw(), .forward, .all);
-    return .{ .gpa = gpa, .nfa = nfa, .dfa = dfa, .reverse = reverse, .strategy = strategy, .backtracker = backtracker, .onepass = one, .prefilter = prefilter, .suffix = suffix, .inner = inner, .stepper = stepper, .dialect = options.syntax.dialect, .id = identity.take() };
+    return .{ .gpa = gpa, .nfa = nfa, .dfa = dfa, .reverse = reverse, .strategy = strategy, .backtracker = backtracker, .onepass = one, .prefilter = prefilter, .suffix = suffix, .inner = inner, .stepper = stepper, .matching = options.matching, .dialect = options.syntax.dialect, .id = identity.take() };
 }
 
 /// A pattern with lookaround: the main automaton with `check` states, on the PikeVM alone, the
@@ -326,7 +342,7 @@ fn lookaroundWithin(charged: *Charged, hir: *const Hir, options: Options, whole:
         .row_dfas = row_dfas,
         .match_dfa = match_dfa,
     };
-    var re: Regex = .{ .gpa = gpa, .nfa = nfa, .dfa = null, .reverse = null, .strategy = .pikevm, .backtracker = null, .onepass = null, .prefilter = null, .suffix = null, .inner = null, .look = look, .dialect = options.syntax.dialect, .id = identity.take() };
+    var re: Regex = .{ .gpa = gpa, .nfa = nfa, .dfa = null, .reverse = null, .strategy = .pikevm, .backtracker = null, .onepass = null, .prefilter = null, .suffix = null, .inner = null, .look = look, .matching = options.matching, .dialect = options.syntax.dialect, .id = identity.take() };
     if (aegis.units.Bytes(usize).fromRaw(re.cacheBytesChecked() orelse std.math.maxInt(usize)).compare(options.limits.cache) == .gt) {
         if (options.diagnostics) |d| d.* = .{ .span = whole, .reason = .cache_too_large };
         return error.TooLarge;
@@ -472,13 +488,14 @@ fn compileReverse(gpa: Allocator, hir: *const Hir, options: Options, whole: Ast.
     return .{ .nfa = nfa, .dfa = dfa };
 }
 
-fn cacheBytesOf(nfa: *const Nfa, dfa: ?*const lazy.Dfa, reverse: ?*const lazy.Dfa, backtracker: ?backtrack.Sizes, inner: ?*const lazy.Dfa) ?usize {
+fn cacheBytesOf(nfa: *const Nfa, dfa: ?*const lazy.Dfa, reverse: ?*const lazy.Dfa, backtracker: ?backtrack.Sizes, inner: ?*const lazy.Dfa, longest: ?*const lazy.Dfa) ?usize {
     const pike = pikevm.sizes(nfa).bytes() orelse return null;
     const lazy_bytes = if (dfa) |d| d.bytes() else 0;
     const reverse_bytes = (if (reverse) |d| d.bytes() else 0) + (if (inner) |d| d.bytes() else 0);
     const back_bytes = if (backtracker) |b| b.bytes() else 0;
     const group_bytes = std.math.mul(usize, nfa.groups, @sizeOf(?Span)) catch return null;
-    const dfas = std.math.add(usize, lazy_bytes, reverse_bytes) catch return null;
+    const longest_bytes = if (longest) |d| d.bytes() else 0;
+    const dfas = std.math.add(usize, lazy_bytes, std.math.add(usize, reverse_bytes, longest_bytes) catch return null) catch return null;
     const engines_bytes = std.math.add(usize, pike, std.math.add(usize, dfas, back_bytes) catch return null) catch return null;
     return std.math.add(usize, engines_bytes, group_bytes) catch null;
 }
@@ -496,6 +513,13 @@ pub fn patternBytes(re: *const Regex) usize {
     return held;
 }
 
+/// The lazy DFA that finds where the longest match from a start ends: the stepping automaton's, where
+/// the pattern gives its longest matches.
+fn longestDfa(re: *const Regex) ?*const lazy.Dfa {
+    if (re.matching != .leftmost_longest) return null;
+    return if (re.stepper) |*d| d else null;
+}
+
 /// The bytes a `Cache` of this pattern allocates, every engine's and its groups': what
 /// `Limits.cache` bounded.
 pub fn cacheBytes(re: *const Regex) usize {
@@ -503,7 +527,7 @@ pub fn cacheBytes(re: *const Regex) usize {
 }
 
 fn cacheBytesChecked(re: *const Regex) ?usize {
-    const engines_bytes = cacheBytesOf(&re.nfa, if (re.dfa) |*d| d else null, if (re.reverse) |*r| &r.dfa else null, re.backtracker, if (re.inner) |*i| &i.dfa else null) orelse return null;
+    const engines_bytes = cacheBytesOf(&re.nfa, if (re.dfa) |*d| d else null, if (re.reverse) |*r| &r.dfa else null, re.backtracker, if (re.inner) |*i| &i.dfa else null, re.longestDfa()) orelse return null;
     const l = if (re.look) |*l| l else return engines_bytes;
     var stores = oracle.Cache.bytes(&l.search, null, l.searchCapacity()) + oracle.Cache.bytes(&l.stream, null, l.streamCapacity()) + oracle.Cache.bytes(&l.match, &l.match_nfa, l.matchCapacity());
     // The tables of the bodies' stores and of the row scans', each entry's own store below.
@@ -591,6 +615,8 @@ pub const Cache = struct {
     back: ?backtrack.Cache,
     /// P's reverse lazy DFA's store, for `Strategy.reverse_inner`.
     inner: ?lazy.Cache,
+    /// `longestDfa`'s store.
+    longest: ?lazy.Cache = null,
     /// Lookaround's stores: the rows `find`, `captures` and `findAll` read, and `isMatch`'s.
     look_search: ?oracle.Cache = null,
     look_stream: ?oracle.Cache = null,
@@ -702,6 +728,7 @@ pub const Cache = struct {
         if (c.reverse) |*r| r.deinit(gpa);
         if (c.back) |*b| b.deinit(gpa);
         if (c.inner) |*i| i.deinit(gpa);
+        if (c.longest) |*l| l.deinit(gpa);
         if (c.look_search) |*l| l.deinit(gpa);
         if (c.look_stream) |*l| l.deinit(gpa);
         if (c.look_match) |*l| l.deinit(gpa);
@@ -734,6 +761,8 @@ pub fn cache(re: *const Regex, gpa: Allocator) Allocator.Error!Cache {
     errdefer if (back) |*b| b.deinit(gpa);
     var inner: ?lazy.Cache = if (re.inner) |*i| try lazy.Cache.init(gpa, &i.dfa) else null;
     errdefer if (inner) |*i| i.deinit(gpa);
+    var longest: ?lazy.Cache = if (re.longestDfa()) |d| try lazy.Cache.init(gpa, d) else null;
+    errdefer if (longest) |*l| l.deinit(gpa);
     var look_search: ?oracle.Cache = if (re.look) |*l| try .init(gpa, &l.search, null, l.searchCapacity()) else null;
     errdefer if (look_search) |*l| l.deinit(gpa);
     var look_stream: ?oracle.Cache = if (re.look) |*l| try .init(gpa, &l.stream, null, l.streamCapacity()) else null;
@@ -788,6 +817,7 @@ pub fn cache(re: *const Regex, gpa: Allocator) Allocator.Error!Cache {
         .reverse = reverse,
         .back = back,
         .inner = inner,
+        .longest = longest,
         .look_search = look_search,
         .look_stream = look_stream,
         .look_match = look_match,
@@ -856,6 +886,7 @@ fn locate(re: *const Regex, c: *Cache, input: Input) Located {
     c.pike.visited = 0;
     if (c.lazy) |*l| l.visited = 0;
     if (c.reverse) |*r| r.visited = 0;
+    if (c.longest) |*l| l.visited = 0;
     if (c.back) |*b| b.explored = 0;
     c.last_start = .pikevm;
     c.strategy_fell_back = false;
@@ -987,11 +1018,11 @@ pub fn isMatch(re: *const Regex, c: *Cache, haystack: []const u8, options: Searc
         // That scan reads the whole haystack for a match anywhere; a span or an anchor is `find`'s.
         if (options.span == null and options.anchored == .no) return re.isMatchLook(l, c, haystack);
         try re.rows(c, haystack, .one);
-        return re.findSpan(c, input) != null;
+        return re.preferredSpan(c, input) != null;
     }
     // The lazy DFA's leftmost-first match may stop short of the span's end where another covers it.
-    if (input.whole) return re.findSpan(c, input) != null;
-    if (re.strategy == .reverse_anchored or re.strategy == .literal or re.strategy == .reverse_suffix or re.strategy == .reverse_inner) return re.findSpan(c, input) != null;
+    if (input.whole) return re.preferredSpan(c, input) != null;
+    if (re.strategy == .reverse_anchored or re.strategy == .literal or re.strategy == .reverse_suffix or re.strategy == .reverse_inner) return re.preferredSpan(c, input) != null;
     input.earliest = true;
     c.pike.visited = 0;
     const cut = re.narrowed(c, input) orelse return false;
@@ -999,7 +1030,8 @@ pub fn isMatch(re: *const Regex, c: *Cache, haystack: []const u8, options: Searc
     return pikevm.search(&re.nfa, &c.pike, cut, &.{}) != null;
 }
 
-/// The leftmost-first match where `options` look in `haystack`. `error.HaystackTooLong` only as
+/// The leftmost match where `options` look in `haystack`, of those that start there the one
+/// `Options.matching` says: the preferred one, unless it asks the longest. `error.HaystackTooLong` only as
 /// `SearchError` says, never otherwise.
 pub fn find(re: *const Regex, c: *Cache, haystack: []const u8, options: SearchOptions) SearchError!?Span {
     re.checkCache(c);
@@ -1173,6 +1205,37 @@ fn rows(re: *const Regex, c: *Cache, haystack: []const u8, searches: enum { one,
 }
 
 fn findSpan(re: *const Regex, c: *Cache, input: Input) ?Span {
+    const preferred = re.preferredSpan(c, input) orelse return null;
+    if (!re.extends(input)) return preferred;
+    return .{ .start = preferred.start, .end = re.longestEnd(c, input, preferred.start) };
+}
+
+/// Whether a search in `input` gives another match than the preferred one: not where the match covers
+/// the span, nor where every match is one literal's length.
+fn extends(re: *const Regex, input: Input) bool {
+    return re.matching == .leftmost_longest and !input.whole and re.strategy != .literal;
+}
+
+/// Where the longest match in `input` that starts at `start` ends, `start` being where the leftmost
+/// one does: the lazy DFA of the all kind reads from there until no thread is left, or the PikeVM
+/// where there is none or it quits or gives up.
+fn longestEnd(re: *const Regex, c: *Cache, input: Input, start: usize) usize {
+    var ahead = input;
+    ahead.span.start = start;
+    ahead.anchored = true;
+    if (re.longestDfa()) |d| {
+        if (lazy.search(&re.nfa, d, &c.longest.?, ahead)) |end| {
+            return end orelse aegis.assert.never("a match starts where one was found");
+        } else |_| {}
+    }
+    const visited = c.pike.visited;
+    defer c.pike.visited += visited;
+    var slots: [1]?usize = undefined;
+    return pikevm.searchLongest(&re.nfa, &c.pike, ahead, &slots) orelse aegis.assert.never("a match starts where one was found");
+}
+
+/// The leftmost-first match in `input`.
+fn preferredSpan(re: *const Regex, c: *Cache, input: Input) ?Span {
     var slots: [2]?usize = undefined;
     const cut = switch (re.locate(c, input)) {
         .none => return null,
@@ -1198,8 +1261,7 @@ fn slotted(re: *const Regex, c: *Cache, input: Input, slots: []?usize) ?usize {
     return pikevm.search(&re.nfa, &c.pike, input, slots);
 }
 
-/// The groups of the leftmost-first match where `options` look in `haystack`, `captureCount()`
-/// of them. They live in the cache until its next search or its `deinit`. Where the lazy DFAs
+/// The groups of the match `find` gives where `options` look in `haystack`, `captureCount()` of them. They live in the cache until its next search or its `deinit`. Where the lazy DFAs
 /// found the match, the one-pass DFA, the backtracker or the PikeVM searches it alone, anchored
 /// at its start: the preferred match from there ends where they said, so its captures are the
 /// leftmost-first match's. `error.HaystackTooLong` only as `SearchError` says, never otherwise.
@@ -1212,6 +1274,14 @@ pub fn captures(re: *const Regex, c: *Cache, haystack: []const u8, options: Sear
 }
 
 fn capturesOf(re: *const Regex, c: *Cache, input: Input, which: Rebuilt) ?Groups {
+    if (re.extends(input)) {
+        // The preferred way to match all of the longest match.
+        var only = input;
+        only.span = re.findSpan(c, input) orelse return null;
+        only.whole = true;
+        aegis.assert.invariant(re.slotted(c, only, c.pike.slots) != null, "the longest match is found again");
+        return re.groupsOf(c, input.haystack, which);
+    }
     const slots = c.pike.slots;
     const located = re.locate(c, input);
     const cut = switch (located) {
@@ -1232,7 +1302,13 @@ fn capturesOf(re: *const Regex, c: *Cache, input: Input, which: Rebuilt) ?Groups
         return null;
     };
     if (located == .span) aegis.assert.invariant(end == located.span.end and slots[0].? == located.span.start, "the match found again is the one the lazy DFAs found");
-    if (re.look != null) re.rebuild(c, input.haystack, slots, which);
+    return re.groupsOf(c, input.haystack, which);
+}
+
+/// The groups the cache's slots say, in the cache.
+fn groupsOf(re: *const Regex, c: *Cache, haystack: []const u8, which: Rebuilt) Groups {
+    const slots = c.pike.slots;
+    if (re.look != null) re.rebuild(c, haystack, slots, which);
     for (c.groups, 0..) |*span, g| {
         span.* = if (slots[2 * g]) |start| .{ .start = start, .end = slots[2 * g + 1].? } else null;
     }
@@ -1305,6 +1381,45 @@ pub const Matches = struct {
             if (m.iteration.take(groups[0].?)) return groups;
         }
         return null;
+    }
+};
+
+/// The matches where `options` look in `haystack`, overlapping: at each position where some match
+/// ends, the longest that ends there, so one match at most for each position. `findAll` gives matches
+/// apart, and passes over every one that begins inside another; these say every place a match ends, and
+/// between them cover all the text any match does. `a+` on "aa" gives [0, 1] and [0, 2]; [1, 2] ends
+/// where a longer one does. They come in the order they end. `Options.matching` changes nothing here.
+///
+/// All of them together are one search's work, on the PikeVM: the haystack times the automaton, however
+/// many there are. `captures` with a match's span, anchored at `both`, gives its groups.
+///
+/// The cache serves one iteration at a time, as `findAll` says.
+pub fn overlapping(re: *const Regex, c: *Cache, haystack: []const u8, options: SearchOptions) Overlapping {
+    re.checkCache(c);
+    return .{ .re = re, .cache = c, .input = .from(haystack, options) };
+}
+
+pub const Overlapping = struct {
+    re: *const Regex,
+    cache: *Cache,
+    input: Input,
+    /// The search, once begun, and the cache's generation then.
+    search: ?pikevm.Overlapping = null,
+    generation: u64 = 0,
+
+    /// The next match. `error.HaystackTooLong` only as `SearchError` says, for `find_all`, never
+    /// otherwise.
+    pub fn next(o: *Overlapping) SearchError!?Span {
+        if (o.search == null) {
+            o.cache.generation += 1;
+            try o.re.rows(o.cache, o.input.haystack, .all);
+            o.cache.last = if (o.re.look != null) .lookaround_pikevm else .pikevm;
+            o.generation = o.cache.generation;
+            o.search = .begin(&o.re.nfa, &o.cache.pike, o.input);
+        }
+        o.cache.serves(o.generation);
+        const found = o.search.?.next() orelse return null;
+        return found.span;
     }
 };
 

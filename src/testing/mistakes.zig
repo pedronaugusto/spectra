@@ -43,6 +43,7 @@ const Mistake = enum {
     cache_automaton,
     cache_set,
     iteration_set,
+    iteration_overlapping,
     patterns_set,
     match_set,
     groups_none,
@@ -178,6 +179,13 @@ pub fn main(init: std.process.Init) !void {
             _ = try in_turn.next();
             _ = try set.isMatch(&set_cache, "ab", .{});
             _ = try in_turn.next();
+        },
+        // Its threads are in the cache the search takes.
+        .iteration_overlapping => {
+            var ending = re.overlapping(&cache, "abab", .{});
+            _ = try ending.next();
+            _ = try re.find(&cache, "ab", .{});
+            _ = try ending.next();
         },
         // Compiled without its groups.
         .groups_none => _ = set.groups(&set_cache, "ab", (try set.first(&set_cache, "ab", .{})).?),

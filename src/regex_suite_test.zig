@@ -5,7 +5,7 @@
 //! one as `first` taken in turn. What spectra does not offer is passed over and counted by
 //! reason: earliest searches, leftmost searches of the all kind, and a set of no patterns. A line
 //! terminator other than `\n`, and an overlapping search of a single pattern, are passed over here
-//! and run in tests of their own (line_terminator_test.zig, longest_test.zig).
+//! and run in tests of their own (line_terminator_test.zig, and `overlapping` at the end here).
 //!
 //! regex bounds a repetition only by the automaton's size, so the suite compiles with
 //! `Limits.repetition` at its largest. Every test run must agree, on every engine path: each is
@@ -583,4 +583,86 @@ test "a spanned isMatch agrees with find" {
     };
     errdefer std.debug.print("{any}\n", .{looked});
     try testing.expect(looked.matched > 50 and looked.unmatched > 50);
+}
+
+/// A match of an overlapping search: its pattern, and where it is.
+const Ending = struct {
+    id: usize,
+    span: Span,
+
+    /// By where they end, then where they start, then their patterns: the order `overlapping` gives.
+    fn before(_: void, a: Ending, b: Ending) bool {
+        if (a.span.end != b.span.end) return a.span.end < b.span.end;
+        if (a.span.start != b.span.start) return a.span.start < b.span.start;
+        return a.id < b.id;
+    }
+};
+
+/// What `overlapping` gives of the suite's `matches`, which lists each start of each end: for each
+/// pattern and end, the match that starts first.
+fn endings(a: std.mem.Allocator, matches: []const Value) ![]const Ending {
+    var out: std.ArrayList(Ending) = .empty;
+    for (matches) |m| {
+        const got: Ending = .{ .id = idOf(m), .span = wholeOf(m).? };
+        for (out.items) |*kept| {
+            if (kept.id != got.id or kept.span.end != got.span.end) continue;
+            kept.span.start = @min(kept.span.start, got.span.start);
+            break;
+        } else try out.append(a, got);
+    }
+    std.mem.sort(Ending, out.items, {}, Ending.before);
+    return out.items;
+}
+
+test "regex's own overlapping searches: the longest match at each end, of a pattern and of a set" {
+    var single: usize = 0;
+    var several: usize = 0;
+    for (regex_suite.files) |file| {
+        var state: std.heap.ArenaAllocator = .init(testing.allocator);
+        defer state.deinit();
+        const a = state.allocator();
+        const doc = try strand.toml.parseLeaky(Value, a, file.bytes, .{});
+        const tests = (doc.get("test") orelse continue).array;
+        for (tests) |t| {
+            if (!std.mem.eql(u8, text(t, "search-kind") orelse "", "overlapping") or !std.mem.eql(u8, text(t, "match-kind") orelse "", "all")) continue;
+            errdefer std.debug.print("{s}/{s}\n", .{ file.name, text(t, "name").? });
+            const want = try endings(a, field(t, "matches").?.array);
+            const haystack = try haystackOf(a, t);
+            const patterns: []const []const u8 = switch (field(t, "regex").?) {
+                .string => |s| try a.dupe([]const u8, &.{s}),
+                .array => |list| patterns: {
+                    const out = try a.alloc([]const u8, list.len);
+                    for (list, out) |v, *p| p.* = v.string;
+                    break :patterns out;
+                },
+                else => unreachable,
+            };
+            if (patterns.len == 0) continue;
+            var set = try Set.compile(testing.allocator, patterns, .{ .syntax = syntaxOf(t) });
+            defer set.deinit();
+            var cache = try set.cache(testing.allocator);
+            defer cache.deinit();
+            var it = set.overlapping(&cache, haystack, searchOf(t));
+            for (want) |w| {
+                const m = (try it.next()).?;
+                try expect.equal(w.span, m.span);
+                try expect.equal(w.id, set.pattern(m).raw());
+            }
+            try expect.equal(null, try it.next());
+            if (patterns.len > 1) {
+                several += 1;
+                continue;
+            }
+            single += 1;
+            var re = try Regex.compile(testing.allocator, patterns[0], .{ .syntax = syntaxOf(t) });
+            defer re.deinit();
+            var one = try re.cache(testing.allocator);
+            defer one.deinit();
+            var alone = re.overlapping(&one, haystack, searchOf(t));
+            for (want) |w| try expect.equal(@as(?Span, w.span), try alone.next());
+            try expect.equal(null, try alone.next());
+        }
+    }
+    try expect.equal(34, single);
+    try expect.equal(34, several);
 }

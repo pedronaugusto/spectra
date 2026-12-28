@@ -48,6 +48,9 @@ pub const Options = struct {
     limits: Limits = .{},
     /// Where a refused set was refused, and why.
     diagnostics: ?*Regex.Diagnostics = null,
+    /// Which of the matches that start leftmost `first` and `findAll` give. The longest one's pattern is
+    /// the lowest of those that match all of it.
+    matching: Regex.Matching = .leftmost_first,
     /// Whether a match's groups can be asked for (`groups`): each pattern is then kept as an
     /// automaton of its own besides the set's, and a `Cache` holds what running the largest needs.
     /// No search is slower for it.
@@ -77,6 +80,8 @@ leftmost: ?lazy.Dfa,
 captors: []Nfa,
 /// How every match in turn is come by, and a pattern's repetitions read.
 dialect: Syntax.Dialect,
+/// Which of the leftmost matches `first` gives.
+matching: Regex.Matching,
 /// This set's identity (identity.zig): nothing else compiled in the process shares it.
 id: u64,
 
@@ -124,7 +129,7 @@ pub fn compile(gpa: Allocator, sources: []const []const u8, options: Options) Co
         if (options.diagnostics) |d| d.* = .{ .reason = .cache_too_large };
         return error.TooLarge;
     }
-    return .{ .gpa = gpa, .nfa = nfa, .all = all, .leftmost = leftmost, .captors = captors, .dialect = options.syntax.dialect, .id = identity.take() };
+    return .{ .gpa = gpa, .nfa = nfa, .all = all, .leftmost = leftmost, .captors = captors, .dialect = options.syntax.dialect, .matching = options.matching, .id = identity.take() };
 }
 
 /// Each pattern's automaton with its groups, charged to `Limits.nfa` together.
@@ -395,9 +400,9 @@ fn searchAll(set: *const Set, c: *Cache, input: Input, out: *std.bit_set.Dynamic
     return out.count();
 }
 
-/// The leftmost-first match over the set where `options` look in `haystack`, as if its patterns
-/// were one alternation in index order, and the pattern it belongs to. `error.HaystackTooLong`
-/// never occurs: a set stores no rows.
+/// The leftmost match over the set where `options` look in `haystack`, with the pattern it belongs to:
+/// the longest where `Options.matching` asks it, and otherwise the leftmost-first, as if the patterns
+/// were one alternation in index order. `error.HaystackTooLong` never occurs: a set stores no rows.
 pub fn first(set: *const Set, c: *Cache, haystack: []const u8, options: SearchOptions) SearchError!?Match {
     set.checkCache(c);
     const input: Input = .from(haystack, options);
@@ -414,6 +419,31 @@ fn firstIn(set: *const Set, c: *Cache, input: Input) ?Match {
         const index = Pattern.from(lowest, set.len()) catch aegis.assert.never("a set bit is a pattern of the set");
         return .{ .span = input.span, .index = index, .set = set.id };
     }
+    const preferred = set.preferredIn(c, input) orelse return null;
+    if (set.matching == .leftmost_first) return preferred;
+    // The lowest pattern that matches all of the longest.
+    var only = input;
+    only.span = .{ .start = preferred.span.start, .end = set.longestEnd(c, input, preferred.span.start) };
+    only.whole = true;
+    return set.firstIn(c, only);
+}
+
+/// Where the longest match in `input` that starts at `start` ends, `start` being where the leftmost
+/// one does (`Regex` finds a pattern's so).
+fn longestEnd(set: *const Set, c: *Cache, input: Input, start: usize) usize {
+    var ahead = input;
+    ahead.span.start = start;
+    ahead.anchored = true;
+    if (set.all) |*d| {
+        if (lazy.search(&set.nfa, d, &c.all.?, ahead)) |end| {
+            return end orelse aegis.assert.never("a match starts where one was found");
+        } else |_| {}
+    }
+    var slots: [1]?usize = undefined;
+    return pikevm.searchLongest(&set.nfa, &c.pike, ahead, &slots) orelse aegis.assert.never("a match starts where one was found");
+}
+
+fn preferredIn(set: *const Set, c: *Cache, input: Input) ?Match {
     var cut = input;
     if (set.leftmost) |*d| {
         var from: usize = undefined;
@@ -464,6 +494,40 @@ pub const Matches = struct {
             if (m.iteration.take(found.span)) return found;
         }
         return null;
+    }
+};
+
+/// The matches where `options` look in `haystack`, overlapping: at each position where some match ends,
+/// for each pattern the longest of its matches that ends there. They come in the order they end; of one
+/// end, in the order they start; of one start, in the order of their patterns. `Regex.overlapping` says
+/// what they are for and what they cost: one search's work, however many there are.
+///
+/// The cache serves one iteration at a time, as `findAll` says; `groups` may be asked inside the loop.
+pub fn overlapping(set: *const Set, c: *Cache, haystack: []const u8, options: SearchOptions) Overlapping {
+    set.checkCache(c);
+    return .{ .set = set, .cache = c, .input = .from(haystack, options) };
+}
+
+pub const Overlapping = struct {
+    set: *const Set,
+    cache: *Cache,
+    input: Input,
+    /// The search, once begun, and the cache's generation then.
+    search: ?pikevm.Overlapping = null,
+    generation: u64 = 0,
+
+    /// The next match. `error.HaystackTooLong` never occurs: a set stores no rows.
+    pub fn next(o: *Overlapping) SearchError!?Match {
+        if (o.search == null) {
+            o.cache.generation += 1;
+            o.cache.last = .pikevm;
+            o.generation = o.cache.generation;
+            o.search = .begin(&o.set.nfa, &o.cache.pike, o.input);
+        }
+        o.cache.serves(o.generation);
+        const found = o.search.?.next() orelse return null;
+        const index = Pattern.from(found.pattern, o.set.len()) catch aegis.assert.never("a match state is of a pattern of the set");
+        return .{ .span = found.span, .index = index, .set = o.set.id };
     }
 };
 

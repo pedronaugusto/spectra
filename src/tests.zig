@@ -8,6 +8,7 @@ test {
     _ = @import("syntax/ecma_test.zig");
     _ = @import("escape_test.zig");
     _ = @import("line_terminator_test.zig");
+    _ = @import("matching_test.zig");
     _ = @import("hir/ranges_test.zig");
     _ = @import("hir/translate_test.zig");
     _ = @import("hir/literals_test.zig");

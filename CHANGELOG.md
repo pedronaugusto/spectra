@@ -11,6 +11,10 @@ follow [Semantic Versioning](https://semver.org/).
 - `escape` writes a text as a pattern that matches it alone, in either dialect and under any flags.
 - `Syntax.line_terminator` is the byte lines end in for `.`, `^` and `$` in the Rust dialect, `\n` unless given: a NUL for
   records that end in one. Where no pattern can mean it, the compile is refused (`line_terminator_invalid`).
+- `Regex.Options.matching` and `Set.Options.matching` of `leftmost_longest` give the longest of the matches that start
+  leftmost, in place of the one the pattern prefers.
+- `Regex.overlapping` and `Set.overlapping` give, at each place a match ends, the longest that ends there, for each
+  pattern of a set, in one linear pass.
 - `Regex.captureName` gives a group's name by its number.
 - `Set.findAll` gives every match of a set in turn, each with its pattern. A set compiled with `Set.Options.groups` gives
   a match's groups (`Set.groups`), and each pattern's group count, names and numbers (`Set.captureCount`,
@@ -26,7 +30,7 @@ follow [Semantic Versioning](https://semver.org/).
 - A set's cache serves one iteration at a time, as a `Regex`'s does: a search on it ends every `Set.Matches` begun
   before, checked in every build.
 - What a set, its cache and an iteration hold for themselves has changed: `Set.captors`, `Set.dialect`,
-  `Set.Cache.captor` and `Set.Cache.groups` are new, and `Regex.Matches.input` and `Regex.Matches.last_end` are in
+  `Set.matching`, `Set.Cache.captor` and `Set.Cache.groups` are new, and `Regex.Matches.input` and `Regex.Matches.last_end` are in
   `Regex.Matches.iteration`. A program that takes them from the calls that make them
   writes nothing else.
 

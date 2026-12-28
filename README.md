@@ -135,13 +135,13 @@ std.debug.assert(d.span.end == 5);
   (ECMA-262 2025: `u`, `v` with class set operations and `\q{}`, `i`, `m`, `s`, modifiers, named groups; Annex B's
   grammar without `u` or `v`). In the Rust dialect lines may end in another byte than `\n` (`Syntax.line_terminator`).
   `ecmascript.validate` says whether a pattern is valid ECMA-262 whatever spectra runs.
-- **Matching.** Leftmost-first, as Rust's `regex` and backtracking engines report it: is-match, find, captures and
-  every match in turn, over a span of the haystack with assertions seeing the whole of it, anchored at its start, at
-  both ends or not at all; replace (a template in the dialect's `$` syntax, literal bytes, or a function, written to a
-  writer) and split (by each dialect's rules), over the whole haystack. No search allocates: a match's groups are the
-  cache's. Sets of patterns searched in one pass (`Set`): which of them match, and every match in turn with its
-  pattern and its groups. A stepping automaton for walking a trie or a path
-  (`Automaton`).
+- **Matching.** Leftmost-first, as Rust's `regex` and backtracking engines report it: is-match, find, captures and every
+  match in turn, over a span of the haystack with assertions seeing the whole of it, anchored at its start, at both ends
+  or not at all; replace (a template in the dialect's `$` syntax, literal bytes, or a function, written to a writer) and
+  split (by each dialect's rules), over the whole haystack. The longest of the leftmost matches instead of the preferred
+  one (`Options.matching`), and overlapping matches, the longest at each end. No search allocates: a match's groups are
+  the cache's. Sets of patterns searched in one pass (`Set`): which of them match, and every match in turn with its
+  pattern and its groups. A stepping automaton for walking a trie or a path (`Automaton`).
 - **Lookaround** in the ECMAScript dialect: lookahead and lookbehind, positive and negative, nested, with any body,
   in linear time by the method of Barrière and Pit-Claudel ("Linear Matching of JavaScript Regular Expressions", PLDI
   2024): each lookaround's truth at every position is built before the search reads it, or computed beside it where
@@ -164,7 +164,7 @@ std.debug.assert(d.span.end == 5);
   (`\d(?=(\d*))` over digits). `Regex.findAll`'s documentation shows both. Memory is fixed at compile by `Limits`.
 - **Differences from V8** in the ECMAScript dialect: four of V8's 14,596 verdicts, where V8 reads UTF-16 code units
   and spectra reads code points, besides the 60 it refuses for naming half of one.
-- **Not yet.** Dense DFAs built ahead, compiling patterns to tables at build time, leftmost-longest matching.
+- **Not yet.** Dense DFAs built ahead, compiling patterns to tables at build time.
 
 ## Stability
 

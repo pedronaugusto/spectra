@@ -184,6 +184,9 @@ pub const Cache = struct {
     visited: u64 = 0,
     /// The pattern whose match the last search found: 0 but in a set.
     pattern: u32 = 0,
+    /// What a position counts from in the slots: how much of a haystack in pieces lies before the
+    /// piece searched (Stream.zig), and 0 for a haystack held whole.
+    base: usize = 0,
     /// Lookaround's rows over the haystack being searched, for an automaton with `check` states:
     /// set by the caller once the stored ones are built, read by every `check`. With `streams`,
     /// the plan's streamed lookarounds run beside the search, one position ahead of its step.
@@ -422,6 +425,190 @@ pub fn searchAll(nfa: *const Nfa, cache: *Cache, input: Input, out: *std.bit_set
     return found;
 }
 
+/// Where the thread at `id` goes on the byte at `at`, or null where it reads none before `end`.
+fn stepped(nfa: *const Nfa, id: Nfa.StateId, haystack: []const u8, at: usize, end: usize) ?Nfa.StateId {
+    if (at >= end) return null;
+    const byte = haystack[at];
+    switch (nfa.state(id)) {
+        .byte_range => |t| return if (t.contains(byte)) t.next else null,
+        .sparse => |slice| {
+            for (nfa.transitionsOf(slice)) |t| {
+                if (byte < t.lo) return null;
+                if (byte <= t.hi) return t.next;
+            }
+            return null;
+        },
+        else => return null,
+    }
+}
+
+/// A search taken one position at a time, its threads in the cache between two: how a haystack in
+/// pieces is searched (Stream.zig), and how the longest of the leftmost matches is found. Each step
+/// enters each thread at most once, as a position of `search` does.
+///
+/// Threads stay in the order they started, and of one start in the order of preference. So the
+/// first to enter a state started earliest, and what it can still match does not depend on where it
+/// started: dropping the later ones loses no leftmost match.
+pub const Steps = struct {
+    nfa: *const Nfa,
+    cache: *Cache,
+    /// As many of the match's slots as this holds, one or more, once `found`.
+    slots: []?usize,
+    /// Of the matches that start leftmost, the longest instead of the preferred one: a match drops
+    /// only the threads that started after it.
+    longest: bool,
+    anchored: bool,
+    /// Where the search starts, and where the match so far ends, counted as the slots are.
+    start: usize,
+    found: ?usize = null,
+    /// Where the first thread alive at the last position stepped started.
+    oldest: ?usize = null,
+
+    pub fn begin(nfa: *const Nfa, cache: *Cache, slots: []?usize, start: usize, anchored: bool, longest: bool) Steps {
+        aegis.assert.invariant(cache.states == nfa.states.len, "a cache searches the automaton it was made for");
+        aegis.assert.invariant(slots.len > 0 and slots.len <= nfa.slots(), "a stepped search writes slots the automaton has");
+        cache.curr.set.len = 0;
+        cache.next.set.len = 0;
+        if (cache.rows) |r| if (r.streams) r.cache.begin(r.plan, start);
+        return .{ .nfa = nfa, .cache = cache, .slots = slots, .longest = longest, .anchored = anchored or nfa.start_anchored == nfa.start_unanchored, .start = start };
+    }
+
+    /// Whether stepping `at`, the next position as the slots count it, could change nothing.
+    pub fn done(s: *const Steps, at: usize) bool {
+        if (s.cache.curr.set.len > 0) return false;
+        return s.found != null or (s.anchored and at > s.start);
+    }
+
+    /// Steps the position `at` of `haystack`, whose first byte is the cache's `base`; no byte from
+    /// `end` on is read by a thread, and assertions see all of `haystack`.
+    pub fn step(s: *Steps, haystack: []const u8, at: usize, end: usize) void {
+        const nfa = s.nfa;
+        const c = s.cache;
+        const stride = s.slots.len;
+        if (c.rows) |r| if (r.streams) r.cache.advance(r.plan, haystack, @min(at + 1, haystack.len));
+        if (s.found == null and (!s.anchored or c.base + at == s.start)) {
+            closure(nfa, c, &c.curr, c.next.absent(stride), haystack, at, nfa.start_anchored, true);
+        }
+        s.oldest = null;
+        // Where the match taken at this position starts.
+        var taken: ?usize = null;
+        for (c.curr.set.items()) |key| {
+            c.visited += 1;
+            const id = stateOf(nfa, key);
+            const state = nfa.state(id);
+            // Only these keep their slots; the rest were passed through.
+            if (state != .byte_range and state != .sparse and state != .match) continue;
+            const row = c.curr.row(stride, key);
+            const started = row[0] orelse aegis.assert.never("every thread is inside the whole match's group");
+            if (s.oldest == null) s.oldest = started;
+            if (taken) |start| if (started > start) break;
+            if (state == .match) {
+                // The first here is the preferred one of its length.
+                if (taken != null) continue;
+                // An empty match inside a code point is none, as in `search`.
+                if (nfa.utf8 and nfa.empty_ok and !isBoundary(haystack, at)) continue;
+                @memcpy(s.slots, row);
+                c.pattern = state.match;
+                s.found = c.base + at;
+                if (!s.longest) break;
+                taken = started;
+            } else if (stepped(nfa, id, haystack, at, end)) |to| closure(nfa, c, &c.next, row, haystack, at + 1, to, true);
+        }
+        std.mem.swap(Active, &c.curr, &c.next);
+        c.next.set.len = 0;
+    }
+};
+
+/// The longest match of those in `input` that start leftmost: where it ends, with as many slots as
+/// `slots` holds, one or more, written as the preferred way to match it wrote them. The work is
+/// bounded as `search`'s is.
+pub fn searchLongest(nfa: *const Nfa, cache: *Cache, input: Input, slots: []?usize) ?usize {
+    aegis.assert.invariant(input.span.start <= input.span.end and input.span.end <= input.haystack.len, "a span lies in its haystack");
+    aegis.assert.invariant(!input.whole and !input.earliest, "a match that covers the span is the longest already");
+    cache.visited = 0;
+    var steps: Steps = .begin(nfa, cache, slots, input.span.start, input.anchored, true);
+    var at = input.span.start;
+    while (at <= input.span.end and !steps.done(at)) : (at += 1) steps.step(input.haystack, at, input.span.end);
+    if (safety) {
+        const positions = input.span.end - input.span.start + 1;
+        aegis.assert.invariant(cache.visited <= @as(u64, 2) * nfa.states.len * lanes(nfa) * positions, "a search enters each thread at most once per position and step");
+    }
+    return steps.found;
+}
+
+/// The matches in `input`, overlapping: at each position where some match ends, for each pattern
+/// once, the one that ends there and starts earliest. They come by where they end, then by where
+/// they start, then by their patterns. The threads between two matches stay in the cache, so nothing
+/// else may search on it. Over all of them together, each thread is entered at most once per position
+/// and step, as in `search`.
+///
+/// No thread is dropped at a match, and they stay in the order they started (`Steps`): the first to
+/// enter a pattern's match state started earliest. In a set's automaton the patterns' states are
+/// apart, and of one start the lower pattern's threads come first.
+pub const Overlapping = struct {
+    nfa: *const Nfa,
+    cache: *Cache,
+    input: Input,
+    anchored: bool,
+    /// The position being read.
+    at: usize,
+    /// How many of its threads are stepped, or null before its first.
+    read: ?u32 = null,
+
+    pub const Found = struct { span: Span, pattern: u32 };
+
+    pub fn begin(nfa: *const Nfa, cache: *Cache, input: Input) Overlapping {
+        aegis.assert.invariant(cache.states == nfa.states.len, "a cache searches the automaton it was made for");
+        aegis.assert.invariant(input.span.start <= input.span.end and input.span.end <= input.haystack.len, "a span lies in its haystack");
+        cache.visited = 0;
+        cache.curr.set.len = 0;
+        cache.next.set.len = 0;
+        return .{ .nfa = nfa, .cache = cache, .input = input, .anchored = input.startAnchored() or nfa.start_anchored == nfa.start_unanchored, .at = input.span.start };
+    }
+
+    pub fn next(o: *Overlapping) ?Found {
+        const nfa = o.nfa;
+        const c = o.cache;
+        const haystack = o.input.haystack;
+        const span = o.input.span;
+        while (o.at <= span.end) {
+            const i: u32 = o.read orelse opened: {
+                if (c.curr.set.len == 0 and o.anchored and o.at > span.start) return null;
+                if (!o.anchored or o.at == span.start) closure(nfa, c, &c.curr, c.next.absent(1), haystack, o.at, nfa.start_anchored, true);
+                break :opened 0;
+            };
+            if (i == c.curr.set.len) {
+                std.mem.swap(Active, &c.curr, &c.next);
+                c.next.set.len = 0;
+                o.at += 1;
+                o.read = null;
+                continue;
+            }
+            o.read = i + 1;
+            c.visited += 1;
+            const key = c.curr.set.items()[i];
+            const id = stateOf(nfa, key);
+            const state = nfa.state(id);
+            if (state == .match) {
+                if (o.counts(key, i)) return .{ .span = .{ .start = c.curr.row(1, key)[0].?, .end = o.at }, .pattern = state.match };
+            } else if (stepped(nfa, id, haystack, o.at, span.end)) |to| {
+                closure(nfa, c, &c.next, c.curr.row(1, key), haystack, o.at + 1, to, true);
+            }
+        }
+        if (safety) aegis.assert.invariant(c.visited <= @as(u64, 2) * nfa.states.len * lanes(nfa) * (span.end - span.start + 1), "a search enters each thread at most once per position and step");
+        return null;
+    }
+
+    /// Whether the thread `key` at a match state, number `i` at this position, is a match to give.
+    fn counts(o: *const Overlapping, key: Key, i: u32) bool {
+        if (o.input.whole and o.at != o.input.span.end) return false;
+        // An empty match inside a code point is none, as in `search`.
+        if (o.nfa.utf8 and o.nfa.empty_ok and !isBoundary(o.input.haystack, o.at)) return false;
+        // With empty checks a match state is two threads: the first has given its match.
+        return !(o.nfa.loop_checks and o.cache.curr.set.precedes(key ^ 1, i));
+    }
+};
+
 /// Adds to `into` every thread reachable from `from` by epsilon at `at`, in preference order,
 /// each with `slots` as the path to it wrote them. `slots` is put back as it was. `read` is the
 /// thread's bit: whether it read a byte since its innermost `loop_begin`.
@@ -464,7 +651,7 @@ fn closure(nfa: *const Nfa, cache: *Cache, into: *Active, slots: []?usize, hayst
                         .capture => |cap| {
                             if (cap.slot < stride) {
                                 push(cache, &depth, .{ .restore = .{ .slot = cap.slot, .value = slots[cap.slot] } });
-                                slots[cap.slot] = at;
+                                slots[cap.slot] = cache.base + at;
                             }
                             id = cap.next;
                         },
@@ -494,7 +681,7 @@ fn closure(nfa: *const Nfa, cache: *Cache, into: *Active, slots: []?usize, hayst
                             // The last place the path took it, for its groups to be rebuilt.
                             if (k.slot < stride) {
                                 push(cache, &depth, .{ .restore = .{ .slot = k.slot, .value = slots[k.slot] } });
-                                slots[k.slot] = at;
+                                slots[k.slot] = cache.base + at;
                             }
                             id = k.next;
                         },

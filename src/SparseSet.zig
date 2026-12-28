@@ -43,6 +43,11 @@ pub fn contains(s: *const SparseSet, key: Key) bool {
     return i < s.len and s.dense[i] == key;
 }
 
+/// Whether `key` came into the set before its entry number `entry`.
+pub fn precedes(s: *const SparseSet, key: Key, entry: u32) bool {
+    return s.contains(key) and s.sparse[key] < entry;
+}
+
 pub fn items(s: *const SparseSet) []const Key {
     return s.dense[0..s.len];
 }
