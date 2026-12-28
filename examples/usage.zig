@@ -24,8 +24,25 @@ pub fn main(init: std.process.Init) !void {
     while (try it.next()) |_| count += 1;
     std.debug.assert(count == 2);
     // --- README:usage ---
+    try text(gpa);
     try dialects(gpa);
     try refusals(gpa);
+}
+
+fn text(gpa: std.mem.Allocator) !void {
+    // --- README:escape ---
+    // A text someone typed, looked for as it is inside a larger pattern.
+    var pattern: std.Io.Writer.Allocating = .init(gpa);
+    defer pattern.deinit();
+    try pattern.writer.writeAll("(?m)^");
+    try spectra.escape(&pattern.writer, "a+b (c)");
+    var re = try spectra.Regex.compile(gpa, pattern.written(), .{});
+    defer re.deinit();
+    var cache = try re.cache(gpa);
+    defer cache.deinit();
+    std.debug.assert(try re.isMatch(&cache, "x\na+b (c)", .{}));
+    std.debug.assert(!try re.isMatch(&cache, "aab c", .{}));
+    // --- README:escape ---
 }
 
 fn dialects(gpa: std.mem.Allocator) !void {

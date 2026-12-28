@@ -45,6 +45,26 @@ std.debug.assert(count == 2);
 ```
 <!-- END GENERATED -->
 
+`escape` writes a text as a pattern that matches it alone, whatever flags the pattern around it is read under:
+
+<!-- BEGIN GENERATED zig build docs -- escape -->
+```zig
+const spectra = @import("spectra");
+
+// A text someone typed, looked for as it is inside a larger pattern.
+var pattern: std.Io.Writer.Allocating = .init(gpa);
+defer pattern.deinit();
+try pattern.writer.writeAll("(?m)^");
+try spectra.escape(&pattern.writer, "a+b (c)");
+var re = try spectra.Regex.compile(gpa, pattern.written(), .{});
+defer re.deinit();
+var cache = try re.cache(gpa);
+defer cache.deinit();
+std.debug.assert(try re.isMatch(&cache, "x\na+b (c)", .{}));
+std.debug.assert(!try re.isMatch(&cache, "aab c", .{}));
+```
+<!-- END GENERATED -->
+
 The ECMAScript dialect follows ECMA-262 2025, including its rule that an iteration matching the empty string fails:
 
 <!-- BEGIN GENERATED zig build docs -- ecmascript -->

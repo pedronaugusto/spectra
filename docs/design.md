@@ -106,8 +106,8 @@ Rust's syntax has no lookaround.
 spelling for both dialects and every flag a pattern may be read under, so a caller that joins
 escaped text into a larger pattern does not first ask which flags are on: the syntax characters
 take a backslash; other ASCII punctuation, spaces and controls are `\xHH`, which `x` does not skip,
-`v` does not reserve and a class does not read as a range; and the line and direction marks past
-ASCII that `x` skips are `\uXXXX`. Letters, digits, `_` and the rest of Unicode stand as they are.
+`v` does not reserve and a class does not read as a range; and the spaces past ASCII, which `x` skips
+too, are `\uXXXX`. Letters, digits, `_` and the rest of Unicode stand as they are.
 
 **Where lines end.** `Syntax.line_terminator` is the byte Rust's `.` leaves out and its `(?m)` `^` and
 `$` hold beside: `\n` unless a caller's records end in another, a NUL say. It is one byte carried from

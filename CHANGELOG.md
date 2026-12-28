@@ -6,6 +6,10 @@ follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- `escape` writes a text as a pattern that matches it alone, in either dialect and under any flags.
+
 ### Changed
 
 - Every name a module exports has a doc comment.

@@ -6,6 +6,7 @@ test {
     _ = @import("identity.zig");
     _ = @import("syntax/parse_test.zig");
     _ = @import("syntax/ecma_test.zig");
+    _ = @import("escape_test.zig");
     _ = @import("hir/ranges_test.zig");
     _ = @import("hir/translate_test.zig");
     _ = @import("hir/literals_test.zig");
