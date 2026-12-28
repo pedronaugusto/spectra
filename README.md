@@ -45,6 +45,33 @@ std.debug.assert(count == 2);
 ```
 <!-- END GENERATED -->
 
+A `Set` searches many patterns in one pass, and says which of them each match is of:
+
+<!-- BEGIN GENERATED zig build docs -- set -->
+```zig
+const spectra = @import("spectra");
+
+// Many patterns searched in one pass. `groups` keeps what gives a match's groups.
+const kinds = [_][]const u8{ "(?<name>\\w+)\\(", "\"([^\"]*)\"", "\\d+" };
+var set = try spectra.Set.compile(gpa, &kinds, .{ .groups = true });
+defer set.deinit();
+var cache = try set.cache(gpa);
+defer cache.deinit();
+const source = "print(\"on\", 12)";
+var it = set.findAll(&cache, source, .{});
+// Each match says which pattern it is of: here the call, the string, the number.
+var seen: u32 = 0;
+while (try it.next()) |m| : (seen += 1) {
+    std.debug.assert(set.pattern(m).raw() == seen);
+    if (seen == 0) {
+        const name = set.groups(&cache, source, m)[1].?;
+        std.debug.assert(std.mem.eql(u8, source[name.start..name.end], "print"));
+    }
+}
+std.debug.assert(seen == 3);
+```
+<!-- END GENERATED -->
+
 `escape` writes a text as a pattern that matches it alone, whatever flags the pattern around it is read under:
 
 <!-- BEGIN GENERATED zig build docs -- escape -->
@@ -111,7 +138,8 @@ std.debug.assert(d.span.end == 5);
   every match in turn, over a span of the haystack with assertions seeing the whole of it, anchored at its start, at
   both ends or not at all; replace (a template in the dialect's `$` syntax, literal bytes, or a function, written to a
   writer) and split (by each dialect's rules), over the whole haystack. No search allocates: a match's groups are the
-  cache's. Sets of patterns searched in one pass (`Set`), and a stepping automaton for walking a trie or a path
+  cache's. Sets of patterns searched in one pass (`Set`): which of them match, and every match in turn with its
+  pattern and its groups. A stepping automaton for walking a trie or a path
   (`Automaton`).
 - **Lookaround** in the ECMAScript dialect: lookahead and lookbehind, positive and negative, nested, with any body,
   in linear time by the method of Barrière and Pit-Claudel ("Linear Matching of JavaScript Regular Expressions", PLDI

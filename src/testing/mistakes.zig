@@ -42,8 +42,11 @@ const Mistake = enum {
     cache_lookaround,
     cache_automaton,
     cache_set,
+    iteration_set,
     patterns_set,
     match_set,
+    groups_none,
+    groups_haystack,
 };
 
 /// A replacement that searches on the cache the matches it replaces come from.
@@ -170,6 +173,22 @@ pub fn main(init: std.process.Init) !void {
         },
         .cache_set => _ = try again.isMatch(&set_cache, "ab", .{}),
         .patterns_set => _ = try again.matches(&again_cache, "ab", &matched, .{}),
+        .iteration_set => {
+            var in_turn = set.findAll(&set_cache, "abab", .{});
+            _ = try in_turn.next();
+            _ = try set.isMatch(&set_cache, "ab", .{});
+            _ = try in_turn.next();
+        },
+        // Compiled without its groups.
+        .groups_none => _ = set.groups(&set_cache, "ab", (try set.first(&set_cache, "ab", .{})).?),
+        .groups_haystack => {
+            var grouped = try Set.compile(init.gpa, &.{"(a)b"}, .{ .groups = true });
+            defer grouped.deinit();
+            var grouped_cache = try grouped.cache(init.gpa);
+            defer grouped_cache.deinit();
+            const m = (try grouped.first(&grouped_cache, "ab", .{})).?;
+            _ = grouped.groups(&grouped_cache, "ba", m);
+        },
         .match_set => _ = again.pattern((try set.first(&set_cache, "ab", .{})).?),
     }
 }

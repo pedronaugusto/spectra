@@ -9,6 +9,22 @@ follow [Semantic Versioning](https://semver.org/).
 ### Added
 
 - `escape` writes a text as a pattern that matches it alone, in either dialect and under any flags.
+- `Regex.captureName` gives a group's name by its number.
+- `Set.findAll` gives every match of a set in turn, each with its pattern. A set compiled with `Set.Options.groups` gives
+  a match's groups (`Set.groups`), and each pattern's group count, names and numbers (`Set.captureCount`,
+  `Set.captureName`, `Set.captureIndex`).
+
+### Breaking
+
+- `Set.Options` is a set's own, no longer `Regex.Options`, and `Set.compile` takes it: it gains `groups` and has no
+  `prefilter` (`Set.Options.prefilter`), which a set never read. A call that writes its options as `.{ ... }` changes
+  nothing unless it set `prefilter`.
+- A set's cache serves one iteration at a time, as a `Regex`'s does: a search on it ends every `Set.Matches` begun
+  before, checked in every build.
+- What a set, its cache and an iteration hold for themselves has changed: `Set.captors`, `Set.dialect`,
+  `Set.Cache.captor` and `Set.Cache.groups` are new, and `Regex.Matches.input` and `Regex.Matches.last_end` are in
+  `Regex.Matches.iteration`. A program that takes them from the calls that make them
+  writes nothing else.
 
 ### Changed
 

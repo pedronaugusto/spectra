@@ -24,9 +24,33 @@ pub fn main(init: std.process.Init) !void {
     while (try it.next()) |_| count += 1;
     std.debug.assert(count == 2);
     // --- README:usage ---
+    try sets(gpa);
     try text(gpa);
     try dialects(gpa);
     try refusals(gpa);
+}
+
+fn sets(gpa: std.mem.Allocator) !void {
+    // --- README:set ---
+    // Many patterns searched in one pass. `groups` keeps what gives a match's groups.
+    const kinds = [_][]const u8{ "(?<name>\\w+)\\(", "\"([^\"]*)\"", "\\d+" };
+    var set = try spectra.Set.compile(gpa, &kinds, .{ .groups = true });
+    defer set.deinit();
+    var cache = try set.cache(gpa);
+    defer cache.deinit();
+    const source = "print(\"on\", 12)";
+    var it = set.findAll(&cache, source, .{});
+    // Each match says which pattern it is of: here the call, the string, the number.
+    var seen: u32 = 0;
+    while (try it.next()) |m| : (seen += 1) {
+        std.debug.assert(set.pattern(m).raw() == seen);
+        if (seen == 0) {
+            const name = set.groups(&cache, source, m)[1].?;
+            std.debug.assert(std.mem.eql(u8, source[name.start..name.end], "print"));
+        }
+    }
+    std.debug.assert(seen == 3);
+    // --- README:set ---
 }
 
 fn text(gpa: std.mem.Allocator) !void {

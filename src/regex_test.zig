@@ -35,6 +35,11 @@ test "is-match, find, captures and names" {
     try expect.equal(@as(u32, 4), re.captureCount());
     try expect.equal(@as(?u32, 1), re.captureIndex("year"));
     try expect.equal(@as(?u32, null), re.captureIndex("month"));
+    // Every group's name in turn, and none past them.
+    for ([_]?[]const u8{ null, "year", null, null, null }, 0..) |want, group| {
+        const name = re.captureName(@intCast(group));
+        if (want) |w| try testing.expectEqualStrings(w, name.?) else try expect.equal(null, name);
+    }
     const groups = (try re.captures(&cache, "on 2026-11 then", .{})).?;
     try expect.equal(4, groups.len);
     try expect.equal(@as(?Regex.Span, .{ .start = 3, .end = 10 }), groups[0]);

@@ -4,13 +4,13 @@
 //!
 //! Each pattern is parsed and translated alone, so a refusal names the pattern (its index in
 //! `Diagnostics.pattern`) and its span, and the patterns are compiled into one automaton with a
-//! match state each (nfa/compile.zig `compileSet`). There are no groups but the whole match, as
-//! in regex-automata's `RegexSet`: a caller compiles the pattern that matched alone for its
-//! captures. `Limits` bound the set as a whole: `nfa` the patterns' classes together and the
-//! automaton, `cache` what a `Cache` holds; `pattern` each pattern.
+//! match state each (nfa/compile.zig `compileSet`). That automaton has no groups but the whole
+//! match; `Options.groups` keeps each pattern's own beside it, which `groups` runs over a match
+//! alone. `Limits` bound the set as a whole: `nfa` the patterns' classes together, the automaton,
+//! and the patterns' own automata together; `cache` what a `Cache` holds; `pattern` each pattern.
 //!
 //! `matches` takes each pattern's matches on their own (the all kind: no thread is dropped at a
-//! match, regex's `RegexSet::matches`); `isMatch` and `first` take the patterns as one
+//! match, regex's `RegexSet::matches`); `isMatch`, `first` and `findAll` take the patterns as one
 //! alternation in index order, leftmost-first. Two lazy DFAs answer them: one of the all kind,
 //! for `matches` and every search anchored at both ends, and one leftmost-first, for where
 //! `first`'s match ends, the PikeVM then searching the span cut there for its start and pattern.
@@ -33,11 +33,26 @@ const compile_mod = @import("nfa/compile.zig");
 const pikevm = @import("pikevm.zig");
 const lazy = @import("lazy.zig");
 const Automaton = @import("Automaton.zig");
+const Iteration = @import("Iteration.zig");
+const Syntax = @import("Syntax.zig");
+const Limits = @import("Limits.zig");
 
 pub const Span = Regex.Span;
 pub const SearchOptions = Regex.SearchOptions;
 const Input = pikevm.Input;
-pub const Options = Regex.Options;
+pub const Groups = Regex.Groups;
+
+pub const Options = struct {
+    /// How every pattern of the set is read.
+    syntax: Syntax = .{},
+    limits: Limits = .{},
+    /// Where a refused set was refused, and why.
+    diagnostics: ?*Regex.Diagnostics = null,
+    /// Whether a match's groups can be asked for (`groups`): each pattern is then kept as an
+    /// automaton of its own besides the set's, and a `Cache` holds what running the largest needs.
+    /// No search is slower for it.
+    groups: bool = false,
+};
 pub const CompileError = Regex.CompileError;
 pub const SearchError = Regex.SearchError;
 
@@ -58,6 +73,10 @@ nfa: Nfa,
 all: ?lazy.Dfa,
 /// The leftmost-first lazy DFA; null alike.
 leftmost: ?lazy.Dfa,
+/// Each pattern's own automaton with its groups, by its index; none without `Options.groups`.
+captors: []Nfa,
+/// How every match in turn is come by, and a pattern's repetitions read.
+dialect: Syntax.Dialect,
 /// This set's identity (identity.zig): nothing else compiled in the process shares it.
 id: u64,
 
@@ -99,18 +118,65 @@ pub fn compile(gpa: Allocator, sources: []const []const u8, options: Options) Co
     errdefer nfa.deinit(gpa);
     const all = lazy.build(&nfa, options.limits.lazy_dfa.raw(), .forward, .all);
     const leftmost = lazy.build(&nfa, options.limits.lazy_dfa.raw(), .forward, .leftmost_first);
-    if (aegis.units.Bytes(usize).fromRaw(cacheBytesOf(&nfa, all, leftmost) orelse std.math.maxInt(usize)).compare(options.limits.cache) == .gt) {
+    const captors: []Nfa = if (options.groups) try captorsOf(gpa, hirs, options) else &.{};
+    errdefer freeCaptors(gpa, captors);
+    if (aegis.units.Bytes(usize).fromRaw(cacheBytesOf(&nfa, all, leftmost, captors) orelse std.math.maxInt(usize)).compare(options.limits.cache) == .gt) {
         if (options.diagnostics) |d| d.* = .{ .reason = .cache_too_large };
         return error.TooLarge;
     }
-    return .{ .gpa = gpa, .nfa = nfa, .all = all, .leftmost = leftmost, .id = identity.take() };
+    return .{ .gpa = gpa, .nfa = nfa, .all = all, .leftmost = leftmost, .captors = captors, .dialect = options.syntax.dialect, .id = identity.take() };
+}
+
+/// Each pattern's automaton with its groups, charged to `Limits.nfa` together.
+fn captorsOf(gpa: Allocator, hirs: []const Hir, options: Options) CompileError![]Nfa {
+    var charged: Charged = .{ .child = gpa, .left = options.limits.nfa.raw() };
+    const captors = charged.allocator().alloc(Nfa, hirs.len) catch |err| {
+        if (!charged.over) return err;
+        if (options.diagnostics) |d| d.* = .{ .reason = .nfa_too_large };
+        return error.TooLarge;
+    };
+    var made: usize = 0;
+    errdefer {
+        for (captors[0..made]) |*nfa| nfa.deinit(gpa);
+        gpa.free(captors);
+    }
+    for (hirs, captors) |*hir, *nfa| {
+        nfa.* = try compile_mod.compileWithin(&charged, hir, .{
+            .limits = options.limits,
+            .utf8 = options.syntax.utf8,
+            .ecma = options.syntax.dialect == .ecmascript,
+        }, options.diagnostics);
+        made += 1;
+    }
+    return captors;
+}
+
+fn freeCaptors(gpa: Allocator, captors: []Nfa) void {
+    for (captors) |*nfa| nfa.deinit(gpa);
+    gpa.free(captors);
+}
+
+/// What one PikeVM needs to run any of `captors`, and the most groups one has: both zero of none.
+fn captorSizes(captors: []const Nfa) struct { pike: pikevm.Sizes, groups: usize } {
+    var pike: pikevm.Sizes = .{ .threads = 0, .slots = 0, .stack = 0 };
+    var most: usize = 0;
+    for (captors) |*nfa| {
+        pike = .most(pike, pikevm.sizes(nfa));
+        most = @max(most, nfa.groups);
+    }
+    return .{ .pike = pike, .groups = most };
 }
 
 /// What a `Cache` of the set allocates, or null past `usize`: what `Limits.cache` bounds.
-fn cacheBytesOf(nfa: *const Nfa, all: ?lazy.Dfa, leftmost: ?lazy.Dfa) ?usize {
+fn cacheBytesOf(nfa: *const Nfa, all: ?lazy.Dfa, leftmost: ?lazy.Dfa, captors: []const Nfa) ?usize {
     var total = pikevm.sizes(nfa).bytes() orelse return null;
     if (all) |d| total = std.math.add(usize, total, d.bytes()) catch return null;
     if (leftmost) |d| total = std.math.add(usize, total, d.bytes()) catch return null;
+    if (captors.len > 0) {
+        const size = captorSizes(captors);
+        total = std.math.add(usize, total, size.pike.bytes() orelse return null) catch return null;
+        total = std.math.add(usize, total, std.math.mul(usize, size.groups, @sizeOf(?Span)) catch return null) catch return null;
+    }
     // `scratch` holds a word for its length before its bits.
     const bits = ((@as(usize, nfa.patterns) + @bitSizeOf(usize) - 1) / @bitSizeOf(usize) + 1) * @sizeOf(usize);
     return std.math.add(usize, total, bits) catch null;
@@ -133,6 +199,7 @@ pub fn engines(set: *const Set) Engines {
 
 pub fn deinit(set: *Set) void {
     set.nfa.deinit(set.gpa);
+    freeCaptors(set.gpa, set.captors);
     set.* = undefined;
 }
 
@@ -147,7 +214,31 @@ pub fn pattern(set: *const Set, m: Match) Pattern {
     return m.index;
 }
 
-/// What one task's searches of the set need, allocated once: no search allocates.
+/// The automaton of pattern `index` alone, where the set keeps one.
+fn captor(set: *const Set, index: Pattern) *const Nfa {
+    aegis.assert.invariant(set.captors.len > 0, "a set gives groups where it was compiled with them");
+    aegis.assert.invariant(index.raw() < set.captors.len, "a pattern is one of the set's");
+    return &set.captors[index.raw()];
+}
+
+/// The capture groups of pattern `index`, the whole match (group 0) among them. The set was compiled
+/// with `Options.groups`, checked in every build, as in `captureIndex`, `captureName` and `groups`.
+pub fn captureCount(set: *const Set, index: Pattern) u32 {
+    return set.captor(index).groups;
+}
+
+/// The number of the group of pattern `index` named `name`, as `Regex.captureIndex` says it.
+pub fn captureIndex(set: *const Set, index: Pattern, name: []const u8) ?u32 {
+    return set.captor(index).groupNamed(name);
+}
+
+/// The name of group `group` of pattern `index`, or null where it has none.
+pub fn captureName(set: *const Set, index: Pattern, group: u32) ?[]const u8 {
+    return set.captor(index).nameOf(group);
+}
+
+/// What one task's searches of the set need, allocated once: no search allocates. It serves one
+/// iteration at a time: a search begun on it ends every `Matches` begun before.
 pub const Cache = struct {
     /// Private: the allocator `cache` took, which `deinit` frees with.
     gpa: Allocator,
@@ -156,8 +247,15 @@ pub const Cache = struct {
     leftmost: ?lazy.Cache,
     /// A bit per pattern, for a search that asks which matched without a caller's set.
     scratch: std.bit_set.Dynamic,
+    /// What runs the pattern that matched for its groups, sized to the largest; null in a set
+    /// without them.
+    captor: ?pikevm.Cache,
+    /// The groups `groups` last wrote, as many as any pattern has.
+    groups: []?Span,
     /// The set it was made for.
     set: u64,
+    /// Raised by every search: an iteration holds the cache to its own (`Regex.Cache.generation`).
+    generation: u64 = 0,
     /// How the last search was answered, for the tests that count each path.
     last: Path = .pikevm,
 
@@ -176,7 +274,14 @@ pub const Cache = struct {
         if (c.all) |*l| l.deinit(gpa);
         if (c.leftmost) |*l| l.deinit(gpa);
         c.scratch.deinit(gpa);
+        if (c.captor) |*p| p.deinit(gpa);
+        gpa.free(c.groups);
         c.* = undefined;
+    }
+
+    /// The iteration that began at `generation` is still the cache's last search.
+    fn serves(c: *const Cache, generation: u64) void {
+        aegis.assert.invariant(c.generation == generation, "a cache serves one iteration at a time");
     }
 };
 
@@ -187,7 +292,13 @@ pub fn cache(set: *const Set, gpa: Allocator) Allocator.Error!Cache {
     errdefer if (all) |*l| l.deinit(gpa);
     var leftmost: ?lazy.Cache = if (set.leftmost) |*d| try .init(gpa, d) else null;
     errdefer if (leftmost) |*l| l.deinit(gpa);
-    return .{ .gpa = gpa, .pike = pike, .all = all, .leftmost = leftmost, .scratch = try .initEmpty(gpa, set.len()), .set = set.id };
+    var scratch: std.bit_set.Dynamic = try .initEmpty(gpa, set.len());
+    errdefer scratch.deinit(gpa);
+    const size = captorSizes(set.captors);
+    var own: ?pikevm.Cache = if (set.captors.len > 0) try .initSized(gpa, size.pike, set.captors[0].states.len) else null;
+    errdefer if (own) |*p| p.deinit(gpa);
+    const spans = try gpa.alloc(?Span, size.groups);
+    return .{ .gpa = gpa, .pike = pike, .all = all, .leftmost = leftmost, .scratch = scratch, .captor = own, .groups = spans, .set = set.id };
 }
 
 /// Which patterns matched: a bit per pattern, allocated once by the caller (`Set.patterns`) and
@@ -249,6 +360,7 @@ pub fn patterns(set: *const Set, gpa: Allocator) Allocator.Error!Patterns {
 /// occurs: a set holds no lookaround (refused at compile), so it stores no rows.
 pub fn isMatch(set: *const Set, c: *Cache, haystack: []const u8, options: SearchOptions) SearchError!bool {
     set.checkCache(c);
+    c.generation += 1;
     var earliest: Input = .from(haystack, options);
     earliest.earliest = true;
     c.scratch.unsetAll();
@@ -262,6 +374,7 @@ pub fn matches(set: *const Set, c: *Cache, haystack: []const u8, out: *Patterns,
     set.checkCache(c);
     aegis.assert.invariant(out.set == set.id, "a pattern set is filled by the set it was made for");
     out.bits.unsetAll();
+    c.generation += 1;
     return set.searchAll(c, .from(haystack, options), &out.bits) > 0;
 }
 
@@ -288,6 +401,11 @@ fn searchAll(set: *const Set, c: *Cache, input: Input, out: *std.bit_set.Dynamic
 pub fn first(set: *const Set, c: *Cache, haystack: []const u8, options: SearchOptions) SearchError!?Match {
     set.checkCache(c);
     const input: Input = .from(haystack, options);
+    c.generation += 1;
+    return set.firstIn(c, input);
+}
+
+fn firstIn(set: *const Set, c: *Cache, input: Input) ?Match {
     if (input.whole) {
         // Every match covers the span, and the alternation prefers the lowest pattern.
         c.scratch.unsetAll();
@@ -314,6 +432,64 @@ pub fn first(set: *const Set, c: *Cache, haystack: []const u8, options: SearchOp
     };
     const index = Pattern.from(c.pike.pattern, set.len()) catch aegis.assert.never("the PikeVM's match belongs to a pattern of the set");
     return .{ .span = .{ .start = slots[0].?, .end = slots[1].? }, .index = index, .set = set.id };
+}
+
+/// Every match in turn, each the leftmost-first one over the set from where the one before ended,
+/// with its pattern: what `first` gives, in the order of their places and apart, by the rules
+/// `Regex.findAll` states for its dialect, its anchors and its work. A place where two patterns match
+/// gives the match `first` prefers, and the other none: `matches` says which patterns match at all.
+///
+/// The cache serves one iteration at a time: once another search begins on it, taking the next
+/// match is refused, in every build. `groups` is no search: it may be asked inside the loop.
+pub fn findAll(set: *const Set, c: *Cache, haystack: []const u8, options: SearchOptions) Matches {
+    set.checkCache(c);
+    return .{ .set = set, .cache = c, .iteration = .{ .input = .from(haystack, options), .dialect = set.dialect, .utf8 = set.nfa.utf8 } };
+}
+
+pub const Matches = struct {
+    set: *const Set,
+    cache: *Cache,
+    iteration: Iteration,
+    /// The cache's at the first step.
+    generation: ?u64 = null,
+
+    /// The next match. `error.HaystackTooLong` never occurs: a set stores no rows.
+    pub fn next(m: *Matches) SearchError!?Match {
+        if (m.generation) |g| m.cache.serves(g) else {
+            m.cache.generation += 1;
+            m.generation = m.cache.generation;
+        }
+        while (m.iteration.next()) |input| {
+            const found = m.set.firstIn(m.cache, input) orelse return null;
+            if (m.iteration.take(found.span)) return found;
+        }
+        return null;
+    }
+};
+
+/// The groups of `m`, a match this set found in `haystack`: `captureCount` of its pattern's, the
+/// whole match first, null where one took no part. They live in the cache until `groups` is asked
+/// again. The pattern runs once more, alone, over the match: the work is its automaton times the
+/// match's length, whatever the set holds.
+///
+/// The set was compiled with `Options.groups`, `m` is this set's, and `haystack` is the one it was
+/// found in: each checked in every build.
+pub fn groups(set: *const Set, c: *Cache, haystack: []const u8, m: Match) Groups {
+    set.checkCache(c);
+    const nfa = set.captor(set.pattern(m));
+    aegis.assert.invariant(m.span.start <= m.span.end and m.span.end <= haystack.len, "a match's span lies inside the haystack it was found in");
+    const pike = &c.captor.?;
+    pike.aim(nfa);
+    const slots = pike.slots[0..nfa.slots()];
+    // Covering the match, the preferred way is the search's own: a preferred one that also ends
+    // there would have been its match.
+    const input: Input = .{ .haystack = haystack, .span = m.span, .whole = true };
+    aegis.assert.invariant(pikevm.search(nfa, pike, input, slots) != null, "a match is read against the haystack it was found in");
+    const out = c.groups[0..nfa.groups];
+    for (out, 0..) |*span, g| {
+        span.* = if (slots[2 * g]) |start| .{ .start = start, .end = slots[2 * g + 1].? } else null;
+    }
+    return out;
 }
 
 fn checkCache(set: *const Set, c: *const Cache) void {

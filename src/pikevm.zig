@@ -117,6 +117,11 @@ pub const Sizes = struct {
     /// Entries of the closure's stack.
     stack: usize,
 
+    /// What an automaton of either size needs.
+    pub fn most(a: Sizes, b: Sizes) Sizes {
+        return .{ .threads = @max(a.threads, b.threads), .slots = @max(a.slots, b.slots), .stack = @max(a.stack, b.stack) };
+    }
+
     /// The bytes they come to, or null past `usize`.
     pub fn bytes(s: Sizes) ?usize {
         const set = mul(s.threads, SparseSet.bytes_per) orelse return null;
@@ -188,7 +193,11 @@ pub const Cache = struct {
 
     /// Allocates what `sizes(nfa)` counts, which `Limits.cache` has bounded at compile.
     pub fn init(gpa: Allocator, nfa: *const Nfa) Allocator.Error!Cache {
-        const size = sizes(nfa);
+        return initSized(gpa, sizes(nfa), nfa.states.len);
+    }
+
+    /// `init`, of `size`: for one automaton after another, each no larger, `aim` before each.
+    pub fn initSized(gpa: Allocator, size: Sizes, states: usize) Allocator.Error!Cache {
         var curr: Active = try .init(gpa, size.threads, size.slots);
         errdefer curr.deinit(gpa);
         var next: Active = try .init(gpa, size.threads, size.slots);
@@ -196,7 +205,14 @@ pub const Cache = struct {
         const stack = try gpa.alloc(Follow, size.stack);
         errdefer gpa.free(stack);
         const slots = try gpa.alloc(?usize, size.slots);
-        return .{ .curr = curr, .next = next, .stack = stack, .slots = slots, .states = nfa.states.len };
+        return .{ .curr = curr, .next = next, .stack = stack, .slots = slots, .states = states };
+    }
+
+    /// Makes `nfa` the automaton it searches, one that fits what it was sized for.
+    pub fn aim(c: *Cache, nfa: *const Nfa) void {
+        const size = sizes(nfa);
+        aegis.assert.invariant(size.threads <= c.curr.set.dense.len and size.slots <= c.slots.len and size.stack <= c.stack.len, "a cache holds each automaton it is sized for");
+        c.states = nfa.states.len;
     }
 
     pub fn deinit(c: *Cache, gpa: Allocator) void {

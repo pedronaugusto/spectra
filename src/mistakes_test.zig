@@ -25,7 +25,7 @@ test "a span outside the haystack is refused" {
 test "a cache serves one iteration at a time" {
     const mistakes = [_][]const u8{
         "iteration_find",  "iteration_is_match",     "iteration_captures", "iteration_other",
-        "iteration_split", "iteration_split_groups", "iteration_replace",
+        "iteration_split", "iteration_split_groups", "iteration_replace",  "iteration_set",
     };
     for (mistakes) |mistake| try stops(mistake, "a cache serves one iteration at a time");
 }
@@ -43,4 +43,9 @@ test "a set's cache, patterns and matches are its own, and no other set's of the
     try stops("cache_set", "a cache searches the set it was made for");
     try stops("patterns_set", "a pattern set is filled by the set it was made for");
     try stops("match_set", "a match is read against the set that found it");
+}
+
+test "a set's groups are asked of a set that keeps them, for the haystack the match was found in" {
+    try stops("groups_none", "a set gives groups where it was compiled with them");
+    try stops("groups_haystack", "a match is read against the haystack it was found in");
 }

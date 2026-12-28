@@ -125,6 +125,20 @@ pub fn slots(nfa: *const Nfa) u32 {
     return nfa.groups * 2;
 }
 
+/// The name of group `group`, or null where it has none.
+pub fn nameOf(nfa: *const Nfa, group: u32) ?[]const u8 {
+    return if (group < nfa.names.len) nfa.names[group] else null;
+}
+
+/// The first group named `name`.
+pub fn groupNamed(nfa: *const Nfa, name: []const u8) ?u32 {
+    for (nfa.names, 0..) |maybe, i| {
+        // safe: a group's number is 32 bits
+        if (maybe) |got| if (std.mem.eql(u8, got, name)) return @intCast(i);
+    }
+    return null;
+}
+
 /// The bytes the automaton holds.
 pub fn memory(nfa: *const Nfa) usize {
     return nfa.states.len * @sizeOf(State) + nfa.transitions.len * @sizeOf(Transition) +

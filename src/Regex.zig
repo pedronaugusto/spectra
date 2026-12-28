@@ -37,6 +37,7 @@ const suffix_mod = @import("hir/suffix.zig");
 const inner_mod = @import("hir/inner.zig");
 const Automaton = @import("Automaton.zig");
 const oracle = @import("oracle.zig");
+const Iteration = @import("Iteration.zig");
 
 pub const Span = pikevm.Span;
 pub const SearchOptions = pikevm.SearchOptions;
@@ -833,10 +834,14 @@ pub fn captureCount(re: *const Regex) u32 {
 /// The number of the group named `name`: the first of them where ECMAScript gives several
 /// alternatives one of that name each (`(?<y>a)|(?<y>b)`), of which a match sets at most one.
 pub fn captureIndex(re: *const Regex, name: []const u8) ?u32 {
-    for (re.nfa.names, 0..) |n, i| {
-        if (n) |got| if (std.mem.eql(u8, got, name)) return @intCast(i);
-    }
-    return null;
+    return re.nfa.groupNamed(name);
+}
+
+/// The name of group `group`, or null where it has none: every group's in turn from 0, the whole
+/// match, to `captureCount()` gives the pattern's names. It lives as long as the `Regex`. A number
+/// past the groups has no name.
+pub fn captureName(re: *const Regex, group: u32) ?[]const u8 {
+    return re.nfa.nameOf(group);
 }
 
 /// Where the leftmost-first match in `input` is: nowhere, the span itself where the lazy DFAs
@@ -1258,14 +1263,13 @@ fn capturesOf(re: *const Regex, c: *Cache, input: Input, which: Rebuilt) ?Groups
 /// iterating over haystacks it does not choose bounds them by span.
 pub fn findAll(re: *const Regex, c: *Cache, haystack: []const u8, options: SearchOptions) Matches {
     re.checkCache(c);
-    return .{ .re = re, .cache = c, .input = .from(haystack, options) };
+    return .{ .re = re, .cache = c, .iteration = .{ .input = .from(haystack, options), .dialect = re.dialect, .utf8 = re.nfa.utf8 } };
 }
 
 pub const Matches = struct {
     re: *const Regex,
     cache: *Cache,
-    input: Input,
-    last_end: ?usize = null,
+    iteration: Iteration,
     /// The cache's when lookaround's rows were built for the haystack: once, before the first
     /// match.
     generation: ?u64 = null,
@@ -1273,43 +1277,18 @@ pub const Matches = struct {
     fn prepare(m: *Matches) SearchError!void {
         if (m.generation) |g| return m.cache.serves(g);
         m.cache.generation += 1;
-        try m.re.rows(m.cache, m.input.haystack, .all);
+        try m.re.rows(m.cache, m.iteration.input.haystack, .all);
         m.generation = m.cache.generation;
     }
 
     /// The next match. `error.HaystackTooLong` only as `SearchError` says, never otherwise.
     pub fn next(m: *Matches) SearchError!?Span {
         try m.prepare();
-        if (m.input.span.start > m.input.span.end) return null;
-        var found = m.re.findSpan(m.cache, m.input) orelse return null;
-        if (m.re.dialect == .rust and found.start == found.end and m.last_end == found.end) {
-            m.input.span.start = found.end + 1;
-            if (m.input.span.start > m.input.span.end) return null;
-            found = m.re.findSpan(m.cache, m.input) orelse return null;
+        while (m.iteration.next()) |input| {
+            const found = m.re.findSpan(m.cache, input) orelse return null;
+            if (m.iteration.take(found)) return found;
         }
-        m.moveOn(found);
-        return found;
-    }
-
-    /// Where the next search starts: at the match's end; in ECMAScript one character past an
-    /// empty match (AdvanceStringIndex). A match that covers the span is the only one: the next
-    /// search starts past the span, where there is none.
-    fn moveOn(m: *Matches, found: Span) void {
-        const past = m.input.whole or (m.re.dialect == .ecmascript and found.start == found.end);
-        m.input.span.start = if (past) m.characterPast(found.end) else found.end;
-        m.last_end = found.end;
-    }
-
-    /// The position one character past `at`, as ECMAScript's AdvanceStringIndex under `u`: a byte,
-    /// and in UTF-8 the rest of a code point's encoding with it, since an anchored search from
-    /// inside one finds nothing. Past the span where `at` is its end. Rust's goes one byte on, as
-    /// regex's own suite has it: anchored, a search from inside a code point is the last.
-    fn characterPast(m: *const Matches, at: usize) usize {
-        var past = at + 1;
-        if (m.re.nfa.utf8) while (past < m.input.haystack.len and !pikevm.isBoundary(m.input.haystack, past)) {
-            past += 1;
-        };
-        return past;
+        return null;
     }
 
     /// The groups of the next match, the one `next` finds. They live in the cache until the
@@ -1321,16 +1300,11 @@ pub const Matches = struct {
 
     fn nextGroups(m: *Matches, which: Rebuilt) SearchError!?Groups {
         try m.prepare();
-        if (m.input.span.start > m.input.span.end) return null;
-        var groups = m.re.capturesOf(m.cache, m.input, which) orelse return null;
-        const found = groups[0].?;
-        if (m.re.dialect == .rust and found.start == found.end and m.last_end == found.end) {
-            m.input.span.start = found.end + 1;
-            if (m.input.span.start > m.input.span.end) return null;
-            groups = m.re.capturesOf(m.cache, m.input, which) orelse return null;
+        while (m.iteration.next()) |input| {
+            const groups = m.re.capturesOf(m.cache, input, which) orelse return null;
+            if (m.iteration.take(groups[0].?)) return groups;
         }
-        m.moveOn(groups[0].?);
-        return groups;
+        return null;
     }
 };
 
