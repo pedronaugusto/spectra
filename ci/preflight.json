@@ -1,5 +1,9 @@
 {
-  "site": {"description": "Regular expressions for Zig in linear time", "category": "text", "license": "MIT"},
+  "site": {
+    "description": "Regular expressions for Zig in linear time",
+    "category": "text",
+    "license": "MIT"
+  },
   "policy": "family",
   "test_dependencies": [
     "shakedown"
@@ -12,6 +16,34 @@
     "zig build docs -- usage": {
       "source": "examples/usage.zig",
       "region": "usage",
+      "imports": [
+        "spectra"
+      ]
+    },
+    "zig build docs -- set": {
+      "source": "examples/usage.zig",
+      "region": "set",
+      "imports": [
+        "spectra"
+      ]
+    },
+    "zig build docs -- fields": {
+      "source": "examples/usage.zig",
+      "region": "fields",
+      "imports": [
+        "spectra"
+      ]
+    },
+    "zig build docs -- stream": {
+      "source": "examples/usage.zig",
+      "region": "stream",
+      "imports": [
+        "spectra"
+      ]
+    },
+    "zig build docs -- escape": {
+      "source": "examples/usage.zig",
+      "region": "escape",
       "imports": [
         "spectra"
       ]
