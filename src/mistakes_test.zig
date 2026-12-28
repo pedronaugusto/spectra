@@ -56,3 +56,7 @@ test "a stream takes one piece at a time, none after the last, and gives what it
     try stops("stream_finished", "nothing follows the last piece");
     try stops("stream_text", "a match's text is kept where the options ask it");
 }
+
+test "fields read the groups of the pattern they were held to" {
+    try stops("fields_groups", "a match's groups are of the pattern its fields are");
+}

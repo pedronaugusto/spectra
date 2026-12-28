@@ -72,6 +72,29 @@ std.debug.assert(seen == 3);
 ```
 <!-- END GENERATED -->
 
+`Fields` reads a match's named groups as numbers, enums, bytes or types with a `parse` of their own:
+
+<!-- BEGIN GENERATED zig build docs -- fields -->
+```zig
+const spectra = @import("spectra");
+
+// Named groups read into a struct. The pattern is known here, so a field it has no group for does
+// not compile.
+const pattern = "(?<level>info|warn) (?:(?<code>\\d+) )?(?<text>.*)";
+const Line = struct { level: enum { info, warn }, code: ?u16, text: []const u8 };
+var re = try spectra.Regex.compile(gpa, pattern, .{});
+defer re.deinit();
+const fields: spectra.Fields(Line, pattern) = try .of(&re);
+var cache = try re.cache(gpa);
+defer cache.deinit();
+const haystack = "warn 404 not found";
+const line = try fields.read(haystack, (try re.captures(&cache, haystack, .{})).?);
+std.debug.assert(line.level == .warn);
+std.debug.assert(line.code.? == 404);
+std.debug.assert(std.mem.eql(u8, line.text, "not found"));
+```
+<!-- END GENERATED -->
+
 A stream searches what is not all in memory, a file or a socket, within a memory bound its caller gives:
 
 <!-- BEGIN GENERATED zig build docs -- stream -->
@@ -168,6 +191,8 @@ std.debug.assert(d.span.end == 5);
   one (`Options.matching`), and overlapping matches, the longest at each end. No search allocates: a match's groups are
   the cache's. Sets of patterns searched in one pass (`Set`): which of them match, and every match in turn with its
   pattern and its groups. A stepping automaton for walking a trie or a path (`Automaton`).
+- **Typed groups.** `Fields` reads a match's named groups into a struct, its names held against the pattern at compile
+  time where it is known then.
 - **Streams.** A haystack in pieces (`Regex.stream`, `Set.stream`): the matches `findAll` gives on the whole, wherever it
   is cut, with their texts and groups where asked, on the PikeVM. No lookaround.
 - **Lookaround** in the ECMAScript dialect: lookahead and lookbehind, positive and negative, nested, with any body,

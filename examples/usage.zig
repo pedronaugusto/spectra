@@ -25,6 +25,7 @@ pub fn main(init: std.process.Init) !void {
     std.debug.assert(count == 2);
     // --- README:usage ---
     try sets(gpa);
+    try typed(gpa);
     try streams(gpa);
     try text(gpa);
     try dialects(gpa);
@@ -52,6 +53,25 @@ fn sets(gpa: std.mem.Allocator) !void {
     }
     std.debug.assert(seen == 3);
     // --- README:set ---
+}
+
+fn typed(gpa: std.mem.Allocator) !void {
+    // --- README:fields ---
+    // Named groups read into a struct. The pattern is known here, so a field it has no group for does
+    // not compile.
+    const pattern = "(?<level>info|warn) (?:(?<code>\\d+) )?(?<text>.*)";
+    const Line = struct { level: enum { info, warn }, code: ?u16, text: []const u8 };
+    var re = try spectra.Regex.compile(gpa, pattern, .{});
+    defer re.deinit();
+    const fields: spectra.Fields(Line, pattern) = try .of(&re);
+    var cache = try re.cache(gpa);
+    defer cache.deinit();
+    const haystack = "warn 404 not found";
+    const line = try fields.read(haystack, (try re.captures(&cache, haystack, .{})).?);
+    std.debug.assert(line.level == .warn);
+    std.debug.assert(line.code.? == 404);
+    std.debug.assert(std.mem.eql(u8, line.text, "not found"));
+    // --- README:fields ---
 }
 
 fn streams(gpa: std.mem.Allocator) !void {

@@ -516,5 +516,6 @@ kernel module with that module's instructions.
 ## Not offered
 
 spectra does not offer dense DFAs built ahead or written as tables at build time, groups by POSIX's
-rule, or grapheme clusters (`\X`) and UTS #18 level 2. Backreferences, recursion, conditionals and atomic groups are not regular. Backreferences
-are refused by name, and spectra never runs them on an unbounded backtracker.
+rule, or grapheme clusters (`\X`) and UTS #18 level 2. Backreferences, recursion, conditionals and
+atomic groups are not regular. Backreferences are refused by name, and spectra never runs them on an
+unbounded backtracker.

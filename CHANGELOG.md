@@ -17,6 +17,8 @@ follow [Semantic Versioning](https://semver.org/).
   pattern of a set, in one linear pass.
 - `Regex.stream` and `Set.stream` search a haystack that comes a piece at a time: the matches `findAll` gives on the
   whole, wherever it is cut, within the memory `Regex.StreamOptions.window` bounds.
+- `Fields` reads a match's named groups into a struct; a field the pattern has no group for does not compile where the
+  pattern is known then, and is `error.UnknownGroup` otherwise.
 - `Regex.captureName` gives a group's name by its number.
 - `Set.findAll` gives every match of a set in turn, each with its pattern. A set compiled with `Set.Options.groups` gives
   a match's groups (`Set.groups`), and each pattern's group count, names and numbers (`Set.captureCount`,

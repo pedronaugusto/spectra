@@ -47,6 +47,7 @@ const Mistake = enum {
     stream_piece,
     stream_finished,
     stream_text,
+    fields_groups,
     patterns_set,
     match_set,
     groups_none,
@@ -208,6 +209,11 @@ pub fn main(init: std.process.Init) !void {
             pieces.finish();
             _ = try pieces.next();
             _ = pieces.text();
+        },
+        // Another pattern's groups, which has one more or fewer.
+        .fields_groups => {
+            const fields: spectra.Fields(struct {}, null) = try .of(&re);
+            _ = try fields.read("ab", &.{.{ .start = 0, .end = 2 }});
         },
         // Compiled without its groups.
         .groups_none => _ = set.groups(&set_cache, "ab", (try set.first(&set_cache, "ab", .{})).?),
