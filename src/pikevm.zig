@@ -461,7 +461,7 @@ pub const Steps = struct {
     /// Where the search starts, and where the match so far ends, counted as the slots are.
     start: usize,
     found: ?usize = null,
-    /// Where the first thread alive at the last position stepped started.
+    /// Where the earliest of the threads that read the last byte stepped started.
     oldest: ?usize = null,
 
     pub fn begin(nfa: *const Nfa, cache: *Cache, slots: []?usize, start: usize, anchored: bool, longest: bool) Steps {
@@ -500,7 +500,6 @@ pub const Steps = struct {
             if (state != .byte_range and state != .sparse and state != .match) continue;
             const row = c.curr.row(stride, key);
             const started = row[0] orelse aegis.assert.never("every thread is inside the whole match's group");
-            if (s.oldest == null) s.oldest = started;
             if (taken) |start| if (started > start) break;
             if (state == .match) {
                 // The first here is the preferred one of its length.
@@ -512,7 +511,10 @@ pub const Steps = struct {
                 s.found = c.base + at;
                 if (!s.longest) break;
                 taken = started;
-            } else if (stepped(nfa, id, haystack, at, end)) |to| closure(nfa, c, &c.next, row, haystack, at + 1, to, true);
+            } else if (stepped(nfa, id, haystack, at, end)) |to| {
+                if (s.oldest == null) s.oldest = started;
+                closure(nfa, c, &c.next, row, haystack, at + 1, to, true);
+            }
         }
         std.mem.swap(Active, &c.curr, &c.next);
         c.next.set.len = 0;

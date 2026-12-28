@@ -25,6 +25,7 @@ pub fn main(init: std.process.Init) !void {
     std.debug.assert(count == 2);
     // --- README:usage ---
     try sets(gpa);
+    try streams(gpa);
     try text(gpa);
     try dialects(gpa);
     try refusals(gpa);
@@ -51,6 +52,28 @@ fn sets(gpa: std.mem.Allocator) !void {
     }
     std.debug.assert(seen == 3);
     // --- README:set ---
+}
+
+fn streams(gpa: std.mem.Allocator) !void {
+    // --- README:stream ---
+    // A haystack that comes a piece at a time. A match may span pieces, and its place counts from the
+    // start of the first.
+    var re = try spectra.Regex.compile(gpa, "\\bERROR \\d+", .{});
+    defer re.deinit();
+    var log = try re.stream(gpa, .{ .text = true });
+    defer log.deinit();
+    const pieces = [_][]const u8{ "ok\nERR", "OR 4", "04\nok" };
+    var found: u32 = 0;
+    for (pieces, 1..) |piece, n| {
+        try log.feed(piece);
+        if (n == pieces.len) log.finish();
+        while (try log.next()) |m| : (found += 1) {
+            std.debug.assert(m.start == 3);
+            std.debug.assert(std.mem.eql(u8, log.text(), "ERROR 404"));
+        }
+    }
+    std.debug.assert(found == 1);
+    // --- README:stream ---
 }
 
 fn text(gpa: std.mem.Allocator) !void {

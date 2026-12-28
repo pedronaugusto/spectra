@@ -448,6 +448,10 @@ groups and reads far past its match: `\d(?=(\d*))` over a run of digits reads th
 each digit to say where group 1 ends. The matches alone, and a `replace` whose template names no
 such group, stay linear. `Regex.findAll`'s doc shows both, and tests count them.
 
+The longest match reads the span from its start once more. The overlapping matches are one pass of the
+PikeVM together, however many there are. A stream steps each position once, and again what a match gives
+back, which is within its window. Tests count each.
+
 ## CPU dispatch
 
 Only Teddy needs instructions past the baseline: a byte shuffle (SSSE3 or AVX2 on x86-64, and

@@ -38,6 +38,7 @@ const inner_mod = @import("hir/inner.zig");
 const Automaton = @import("Automaton.zig");
 const oracle = @import("oracle.zig");
 const Iteration = @import("Iteration.zig");
+const Stream_mod = @import("Stream.zig");
 
 pub const Span = pikevm.Span;
 pub const SearchOptions = pikevm.SearchOptions;
@@ -284,8 +285,8 @@ fn lookaroundWithin(charged: *Charged, hir: *const Hir, options: Options, whole:
     search_options.layout = .{ .store_nested = true };
     var search = try oracle.planWithin(charged, hir, search_options, options.diagnostics);
     errdefer search.deinit(gpa);
-    var stream = try search.view(a, .{ .main = .forward, .store_nested = true });
-    errdefer stream.deinit(gpa);
+    var streamed = try search.view(a, .{ .main = .forward, .store_nested = true });
+    errdefer streamed.deinit(gpa);
     const bodies = try bodiesOf(charged, hir, options, whole);
     errdefer {
         for (bodies) |*b| if (b.*) |*body| body.nfa.deinit(gpa);
@@ -304,7 +305,7 @@ fn lookaroundWithin(charged: *Charged, hir: *const Hir, options: Options, whole:
     errdefer match.deinit(gpa);
     var match_nfa = try compile_mod.compileWithin(charged, hir, .{ .limits = options.limits, .utf8 = options.syntax.utf8, .span = whole, .strings = true, .lookaround = true, .reverse = scan == .backward, .reverse_unanchored = scan == .backward }, options.diagnostics);
     errdefer match_nfa.deinit(gpa);
-    var stream_combined = try lazy.combine(a, &nfa, &stream, null, .forward);
+    var stream_combined = try lazy.combine(a, &nfa, &streamed, null, .forward);
     errdefer stream_combined.deinit(gpa);
     var search_combined = try lazy.combine(a, &nfa, &search, null, .forward);
     errdefer search_combined.deinit(gpa);
@@ -329,7 +330,7 @@ fn lookaroundWithin(charged: *Charged, hir: *const Hir, options: Options, whole:
     const match_dfa: Look.Scanner = .{ .combined = match_combined, .dfa = scannerDfa(&match_combined, lazy_bytes.raw(), scan) };
     const look: Look = .{
         .search = search,
-        .stream = stream,
+        .stream = streamed,
         .match = match,
         .match_nfa = match_nfa,
         .match_scan = scan,
@@ -1420,6 +1421,63 @@ pub const Overlapping = struct {
         o.cache.serves(o.generation);
         const found = o.search.?.next() orelse return null;
         return found.span;
+    }
+};
+
+pub const StreamOptions = Stream_mod.Options;
+pub const StreamError = Stream_mod.Error;
+
+/// Searches a haystack that comes a piece at a time: `feed` a piece, take the matches `next` gives until
+/// it gives none, and after the last piece `finish` and take the rest. The matches are `findAll`'s on
+/// the whole haystack, wherever it is cut, their positions counted from its start.
+///
+/// Everything it needs is allocated here: the thread lists of the PikeVM, which a stream runs on alone,
+/// and twice `options.window` for the bytes it keeps. No piece is kept once `next` has given null.
+///
+/// Each position is stepped once, in time bounded by the automaton, and once more for each match that
+/// gives its bytes back (`a(?:.*b)?` reads ahead for a `b` that never comes), as `findAll` does.
+///
+/// A pattern with lookaround needs the whole haystack: `error.Unsupported`. The pattern stays where it
+/// is and outlives the stream.
+pub fn stream(re: *const Regex, gpa: Allocator, options: StreamOptions) error{ OutOfMemory, Unsupported }!Stream {
+    if (re.look != null) return error.Unsupported;
+    return .{ .search = try .init(gpa, &re.nfa, re.dialect, re.matching == .leftmost_longest, options) };
+}
+
+pub const Stream = struct {
+    search: Stream_mod,
+
+    pub fn deinit(s: *Stream) void {
+        s.search.deinit();
+    }
+
+    /// The haystack's next piece, of any length. It is read by `next`, and must stay as it is until
+    /// `next` gives null, which it must before the next piece.
+    pub fn feed(s: *Stream, piece: []const u8) error{StreamTooLong}!void {
+        return s.search.feed(piece);
+    }
+
+    /// There is no more after the pieces fed.
+    pub fn finish(s: *Stream) void {
+        s.search.finish();
+    }
+
+    /// The next match, or null where it needs more of the haystack, or there is no more. A match is given
+    /// once what follows it can no longer change it.
+    pub fn next(s: *Stream) StreamError!?Span {
+        const found = try s.search.next() orelse return null;
+        return found.span;
+    }
+
+    /// The bytes of the match `next` just gave, with `StreamOptions.text`; until the next call of `next`.
+    pub fn text(s: *const Stream) []const u8 {
+        return s.search.text();
+    }
+
+    /// The groups of the match `next` just gave, with `StreamOptions.groups`, counted from the haystack's
+    /// start; until the next call of `next`.
+    pub fn groups(s: *const Stream) Groups {
+        return s.search.groups();
     }
 };
 

@@ -34,6 +34,7 @@ const pikevm = @import("pikevm.zig");
 const lazy = @import("lazy.zig");
 const Automaton = @import("Automaton.zig");
 const Iteration = @import("Iteration.zig");
+const Stream_mod = @import("Stream.zig");
 const Syntax = @import("Syntax.zig");
 const Limits = @import("Limits.zig");
 
@@ -528,6 +529,56 @@ pub const Overlapping = struct {
         const found = o.search.?.next() orelse return null;
         const index = Pattern.from(found.pattern, o.set.len()) catch aegis.assert.never("a match state is of a pattern of the set");
         return .{ .span = found.span, .index = index, .set = o.set.id };
+    }
+};
+
+/// How a set's stream is searched. A match's groups are not kept: with `text`, the pattern compiled alone
+/// gives them where no assertion looks past the match.
+pub const StreamOptions = struct {
+    /// `Regex.StreamOptions.window`.
+    window: aegis.units.Bytes(usize) = .literal("64KiB"),
+    /// `Regex.StreamOptions.text`.
+    text: bool = false,
+};
+pub const StreamError = Stream_mod.Error;
+
+/// Searches a haystack that comes a piece at a time, as `Regex.stream` does: the matches are
+/// `findAll`'s on the whole haystack, wherever it is cut. The set stays where it is and outlives the
+/// stream.
+pub fn stream(set: *const Set, gpa: Allocator, options: StreamOptions) Allocator.Error!Stream {
+    return .{ .set = set, .search = try .init(gpa, &set.nfa, set.dialect, set.matching == .leftmost_longest, .{ .window = options.window, .text = options.text }) };
+}
+
+pub const Stream = struct {
+    set: *const Set,
+    search: Stream_mod,
+
+    pub fn deinit(s: *Stream) void {
+        s.search.deinit();
+    }
+
+    /// The haystack's next piece, of any length. It is read by `next`, and must stay as it is until
+    /// `next` gives null, which it must before the next piece.
+    pub fn feed(s: *Stream, piece: []const u8) error{StreamTooLong}!void {
+        return s.search.feed(piece);
+    }
+
+    /// There is no more after the pieces fed.
+    pub fn finish(s: *Stream) void {
+        s.search.finish();
+    }
+
+    /// The next match with its pattern, or null where it needs more of the haystack, or there is no more.
+    /// Its positions count from the haystack's start, so `groups` does not take it.
+    pub fn next(s: *Stream) StreamError!?Match {
+        const found = try s.search.next() orelse return null;
+        const index = Pattern.from(found.pattern, s.set.len()) catch aegis.assert.never("a match state is of a pattern of the set");
+        return .{ .span = found.span, .index = index, .set = s.set.id };
+    }
+
+    /// The bytes of the match `next` just gave, with `StreamOptions.text`; until the next call of `next`.
+    pub fn text(s: *const Stream) []const u8 {
+        return s.search.text();
     }
 };
 

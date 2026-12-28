@@ -15,6 +15,8 @@ follow [Semantic Versioning](https://semver.org/).
   leftmost, in place of the one the pattern prefers.
 - `Regex.overlapping` and `Set.overlapping` give, at each place a match ends, the longest that ends there, for each
   pattern of a set, in one linear pass.
+- `Regex.stream` and `Set.stream` search a haystack that comes a piece at a time: the matches `findAll` gives on the
+  whole, wherever it is cut, within the memory `Regex.StreamOptions.window` bounds.
 - `Regex.captureName` gives a group's name by its number.
 - `Set.findAll` gives every match of a set in turn, each with its pattern. A set compiled with `Set.Options.groups` gives
   a match's groups (`Set.groups`), and each pattern's group count, names and numbers (`Set.captureCount`,
@@ -30,8 +32,8 @@ follow [Semantic Versioning](https://semver.org/).
 - A set's cache serves one iteration at a time, as a `Regex`'s does: a search on it ends every `Set.Matches` begun
   before, checked in every build.
 - What a set, its cache and an iteration hold for themselves has changed: `Set.captors`, `Set.dialect`,
-  `Set.matching`, `Set.Cache.captor` and `Set.Cache.groups` are new, and `Regex.Matches.input` and `Regex.Matches.last_end` are in
-  `Regex.Matches.iteration`. A program that takes them from the calls that make them
+  `Set.matching`, `Set.Cache.captor` and `Set.Cache.groups` are new, and `Regex.Matches.input` and
+  `Regex.Matches.last_end` are in `Regex.Matches.iteration`. A program that takes them from the calls that make them
   writes nothing else.
 
 ### Changed

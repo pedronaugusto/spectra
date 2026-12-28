@@ -72,6 +72,32 @@ std.debug.assert(seen == 3);
 ```
 <!-- END GENERATED -->
 
+A stream searches what is not all in memory, a file or a socket, within a memory bound its caller gives:
+
+<!-- BEGIN GENERATED zig build docs -- stream -->
+```zig
+const spectra = @import("spectra");
+
+// A haystack that comes a piece at a time. A match may span pieces, and its place counts from the
+// start of the first.
+var re = try spectra.Regex.compile(gpa, "\\bERROR \\d+", .{});
+defer re.deinit();
+var log = try re.stream(gpa, .{ .text = true });
+defer log.deinit();
+const pieces = [_][]const u8{ "ok\nERR", "OR 4", "04\nok" };
+var found: u32 = 0;
+for (pieces, 1..) |piece, n| {
+    try log.feed(piece);
+    if (n == pieces.len) log.finish();
+    while (try log.next()) |m| : (found += 1) {
+        std.debug.assert(m.start == 3);
+        std.debug.assert(std.mem.eql(u8, log.text(), "ERROR 404"));
+    }
+}
+std.debug.assert(found == 1);
+```
+<!-- END GENERATED -->
+
 `escape` writes a text as a pattern that matches it alone, whatever flags the pattern around it is read under:
 
 <!-- BEGIN GENERATED zig build docs -- escape -->
@@ -142,6 +168,8 @@ std.debug.assert(d.span.end == 5);
   one (`Options.matching`), and overlapping matches, the longest at each end. No search allocates: a match's groups are
   the cache's. Sets of patterns searched in one pass (`Set`): which of them match, and every match in turn with its
   pattern and its groups. A stepping automaton for walking a trie or a path (`Automaton`).
+- **Streams.** A haystack in pieces (`Regex.stream`, `Set.stream`): the matches `findAll` gives on the whole, wherever it
+  is cut, with their texts and groups where asked, on the PikeVM. No lookaround.
 - **Lookaround** in the ECMAScript dialect: lookahead and lookbehind, positive and negative, nested, with any body,
   in linear time by the method of Barrière and Pit-Claudel ("Linear Matching of JavaScript Regular Expressions", PLDI
   2024): each lookaround's truth at every position is built before the search reads it, or computed beside it where

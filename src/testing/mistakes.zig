@@ -44,6 +44,9 @@ const Mistake = enum {
     cache_set,
     iteration_set,
     iteration_overlapping,
+    stream_piece,
+    stream_finished,
+    stream_text,
     patterns_set,
     match_set,
     groups_none,
@@ -186,6 +189,25 @@ pub fn main(init: std.process.Init) !void {
             _ = try ending.next();
             _ = try re.find(&cache, "ab", .{});
             _ = try ending.next();
+        },
+        // The piece before is not searched yet.
+        .stream_piece => {
+            var pieces = try re.stream(init.gpa, .{});
+            try pieces.feed("ab");
+            try pieces.feed("ab");
+        },
+        .stream_finished => {
+            var pieces = try re.stream(init.gpa, .{});
+            pieces.finish();
+            try pieces.feed("ab");
+        },
+        // Not asked for in the options.
+        .stream_text => {
+            var pieces = try re.stream(init.gpa, .{});
+            try pieces.feed("ab");
+            pieces.finish();
+            _ = try pieces.next();
+            _ = pieces.text();
         },
         // Compiled without its groups.
         .groups_none => _ = set.groups(&set_cache, "ab", (try set.first(&set_cache, "ab", .{})).?),

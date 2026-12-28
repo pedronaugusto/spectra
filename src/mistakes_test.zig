@@ -50,3 +50,9 @@ test "a set's groups are asked of a set that keeps them, for the haystack the ma
     try stops("groups_none", "a set gives groups where it was compiled with them");
     try stops("groups_haystack", "a match is read against the haystack it was found in");
 }
+
+test "a stream takes one piece at a time, none after the last, and gives what it was asked to keep" {
+    try stops("stream_piece", "a piece is searched to its end before the next is fed");
+    try stops("stream_finished", "nothing follows the last piece");
+    try stops("stream_text", "a match's text is kept where the options ask it");
+}
