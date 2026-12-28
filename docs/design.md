@@ -348,7 +348,8 @@ That is why a stream runs on the PikeVM alone: the lazy DFAs find a start by rea
 kept is less than the match:
 
 - up to four bytes before the position, for what `^`, `\b` and a code point's encoding read behind;
-- up to four after it, so a position is taken only when what an assertion reads ahead has come;
+- its byte and up to four after that, so a position is taken only when what an assertion reads ahead has
+  come, on the other side of the byte too, and an empty match knows whether it is inside a code point;
 - where a match is found and a preferred one may still outrun it, the bytes since its end, which the
   next search reads again;
 - with `StreamOptions.text`, the bytes since the earliest start still alive, so a match's text is at hand.

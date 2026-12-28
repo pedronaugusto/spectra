@@ -82,7 +82,11 @@ test "assertions see the pieces before and after" {
     try expectCut("^a|a$", .{}, "aaa", &.{ .{ .start = 0, .end = 1 }, .{ .start = 2, .end = 3 } });
     // U+00E9 is a letter and U+20AC none, each cut through its encoding.
     try expectCut("\\ba\\b", .{}, "\u{e9}a \u{20ac}a\u{20ac}", &.{.{ .start = 7, .end = 8 }});
+    // U+10400 is a letter: cut after its third byte, it is not yet one.
+    try expectCut("a\\b", .{}, "a\u{10400}a", &.{.{ .start = 5, .end = 6 }});
+    try expectCut("a\\B", .{}, "a\u{10400}a", &.{.{ .start = 0, .end = 1 }});
     // An empty match is at every code point's edge, and inside none.
+    try expectCut("b*", .{}, "\u{10400}", &.{ .{ .start = 0, .end = 0 }, .{ .start = 4, .end = 4 } });
     try expectCut("", .{}, "\u{20ac}a", &.{ .{ .start = 0, .end = 0 }, .{ .start = 3, .end = 3 }, .{ .start = 4, .end = 4 } });
     try expectCut("", ecma, "\u{20ac}a", &.{ .{ .start = 0, .end = 0 }, .{ .start = 3, .end = 3 }, .{ .start = 4, .end = 4 } });
 }

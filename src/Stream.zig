@@ -1,11 +1,13 @@
 //! The search of a haystack that comes a piece at a time, for `Regex.stream` and `Set.stream`.
 //!
 //! The PikeVM's threads carry where they started, so a match may span any number of pieces that are
-//! gone. A position is stepped once what it reads ahead has come: its byte, and with assertions the
-//! code point there. What is kept behind it is what an assertion reads back, and the bytes a search
-//! may read again: from the end of a match a preferred one may still outrun, and with `Options.text`
-//! from the start of the earliest thread. `Options.window` bounds those, and whether they pass it
-//! is told by the haystack alone, never by where it was cut.
+//! gone. A position is stepped once what it reads ahead has come: its byte; with assertions the code
+//! point after that byte too, since the threads that read it go on there; and where a match may be
+//! empty, the rest of the code point the position may be inside. What is kept behind it is what an
+//! assertion reads back, and the bytes a search may read again: from the end of a match a preferred
+//! one may still outrun, and with `Options.text` from the start of the earliest thread.
+//! `Options.window` bounds those, and whether they pass it is told by the haystack alone, never by
+//! where it was cut.
 const Stream = @This();
 const std = @import("std");
 const aegis = @import("aegis");
@@ -89,7 +91,7 @@ pub fn init(gpa: Allocator, nfa: *const Nfa, dialect: Syntax.Dialect, longest: b
         .dialect = dialect,
         .window = window,
         .keeps_text = options.text,
-        .ahead = if (nfa.looks.count() > 0) reach else 1,
+        .ahead = if (nfa.looks.count() > 0) 1 + reach else if (nfa.utf8 and nfa.empty_ok) reach else 1,
         .slots = pike.slots,
         .pike = pike,
         .spans = spans,
@@ -216,8 +218,8 @@ fn kept(s: *const Stream) usize {
 }
 
 /// Takes as much of the piece as fits, once what is no longer needed is gone. That is at least the
-/// window and eight bytes: what stays is within the window, and at most `reach` before it and less
-/// than `reach` after. So a byte is moved at most once for each byte that comes.
+/// window and eight bytes: what stays is within the window, and at most `reach` before it and
+/// `reach` after. So a byte is moved at most once for each byte that comes.
 fn fill(s: *Stream) void {
     if (s.filled == s.buffer.len) {
         const from = @max(s.kept() -| reach, s.base);
