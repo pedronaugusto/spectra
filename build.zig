@@ -79,6 +79,26 @@ pub fn dev(b: *std.Build, tools: type) void {
     const test_step = b.step("test", "Run the tests");
     test_step.dependOn(&b.addRunArtifact(tests).step);
     check.dependOn(&tests.step);
+    // A struct a match's groups cannot be read into does not compile, and says why.
+    if (test_filter == null or std.mem.find(u8, "fields", test_filter.?) != null) {
+        for (fields_rejections, 0..) |message, case| {
+            const rejection_options = b.addOptions();
+            rejection_options.addOption(usize, "case", case);
+            const rejected = b.addObject(.{
+                .name = b.fmt("fields-rejected-{d}", .{case}),
+                .root_module = b.createModule(.{
+                    .root_source_file = p.path("src/testing/fields_rejected.zig"),
+                    .target = target,
+                    .optimize = optimize,
+                    .imports = &.{.{ .name = "spectra", .module = package.module("spectra") }},
+                }),
+            });
+            rejected.root_module.addOptions("rejection_options", rejection_options);
+            rejected.expect_errors = .{ .contains = message };
+            test_step.dependOn(&rejected.step);
+            check.dependOn(&rejected.step);
+        }
+    }
     // The README's examples, run as part of the tests.
     const example = b.addExecutable(.{
         .name = "usage",
@@ -118,6 +138,14 @@ pub fn dev(b: *std.Build, tools: type) void {
         },
     });
 }
+
+/// What each case of src/testing/fields_rejected.zig is refused with.
+const fields_rejections = [_][]const u8{
+    "a match is read into a struct, not u8",
+    "a match is read into a struct with names, not ",
+    "field 'a': no group of the pattern has its name",
+    "field 'a': a group is not read as void without a `parse` of its own",
+};
 
 /// The tests' module. `mistakes` is the program the suite runs to see a caller's mistake stopped.
 /// `require_avx2` is the "Teddy on AVX2" job's: its Teddy test fails unless the AVX2 kernel runs.
