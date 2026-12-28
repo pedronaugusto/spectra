@@ -151,12 +151,26 @@ pub fn mayName(pattern: []const u8, name: []const u8) bool {
             at += 1;
             continue;
         }
-        const rest = pattern[at..];
-        const opening: usize = if (std.mem.startsWith(u8, rest, "(?<")) 3 else if (std.mem.startsWith(u8, rest, "(?P<")) 4 else continue;
+        if (pattern[at] != '(') continue;
+        const rest = pattern[afterIgnored(pattern, at + 1)..];
+        const opening: usize = if (std.mem.startsWith(u8, rest, "?<")) 2 else if (std.mem.startsWith(u8, rest, "?P<")) 3 else continue;
         const got = rest[opening..];
         const end = std.mem.findScalar(u8, got, '>') orelse return false;
         if (std.mem.findScalar(u8, got[0..end], '\\') != null) return true;
         if (std.mem.eql(u8, got[0..end], name)) return true;
     }
     return false;
+}
+
+/// Where `pattern` goes on from `from` past what `ignore_whitespace` ignores, which may stand between a
+/// group's `(` and its `?`: whitespace and comments. No byte past ASCII opens a group, so each is taken
+/// for whitespace.
+fn afterIgnored(pattern: []const u8, from: usize) usize {
+    var at = from;
+    while (at < pattern.len) : (at += 1) switch (pattern[at]) {
+        ' ', '\t'...'\r', 0x80...0xff => {},
+        '#' => at = std.mem.findScalarPos(u8, pattern, at, '\n') orelse return pattern.len,
+        else => return at,
+    };
+    return at;
 }

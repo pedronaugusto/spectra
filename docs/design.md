@@ -366,7 +366,8 @@ one is refused.
 `Fields(T, pattern)` reads a match's named groups into the struct `T`: a field takes the group of its name,
 as bytes, a span, a number, an enum's tag, or what a type's own `parse` makes of the bytes; an optional one may
 take no part. Where the pattern is known at compile time, a field that no group is named for stops the
-compile. That check looks for the group's opening, `(?<name>` or `(?P<name>`, unescaped; it does not parse, so
+compile. That check looks for the group's opening, `(?<name>` or `(?P<name>`, unescaped, with what `x`
+ignores after its `(`; it does not parse, so
 it never refuses a right pattern, and what it lets through (a name inside a class) `of` finds, which
 holds the names against the compiled pattern once. `read` then allocates nothing.
 

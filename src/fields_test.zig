@@ -120,4 +120,18 @@ test "a group's opening is told from an escaped one, and a name written with an 
     // `(?<\u0062>c)` names `b` in ECMAScript.
     try testing.expect(fields_zig.mayName("(?<\\u0062>c)", "b"));
     try testing.expect(!fields_zig.mayName("", "b"));
+    try testing.expect(!fields_zig.mayName("(", "b"));
+}
+
+test "a named group whose opening holds what x ignores is no refusal" {
+    const pattern = "(?x) ( ?<n>\\d+ ) ( # why (?\n\u{a0}?P<unit>[a-z]+ )";
+    var re = try Regex.compile(gpa, pattern, .{});
+    defer re.deinit();
+    var cache = try re.cache(gpa);
+    defer cache.deinit();
+    const fields: Fields(struct { n: u8, unit: []const u8 }, pattern) = try .of(&re);
+    const got = try fields.read("12kg", (try re.captures(&cache, "12kg", .{})).?);
+    try expect.equal(12, got.n);
+    try testing.expectEqualStrings("kg", got.unit);
+    try testing.expect(!fields_zig.mayName(pattern, "kind"));
 }
