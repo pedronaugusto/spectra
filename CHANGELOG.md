@@ -30,10 +30,10 @@ follow [Semantic Versioning](https://semver.org/).
   `syntax.Reason.line_terminator_invalid`: a `switch` over every member takes it.
 - `Set.Options` is a set's own, no longer `Regex.Options`, and `Set.compile` takes it: it gains `groups` and has no
   `prefilter` (`Set.Options.prefilter`), which a set never read. A call that writes its options as `.{ ... }` changes
-  nothing unless it set `prefilter`.
+  nothing unless it set `prefilter`, and `Regex.compile` takes a `Regex.Options` as before.
 - A set's cache serves one iteration at a time, as a `Regex`'s does: a search on it ends every `Set.Matches` begun
   before, checked in every build.
-- What a set, its cache and an iteration hold for themselves has changed: `Set.captors`, `Set.dialect`,
+- What a set (`Set`), its cache (`Set.Cache`) and an iteration (`Regex.Matches`) hold for themselves has changed: `Set.captors`, `Set.dialect`,
   `Set.matching`, `Set.Cache.captor` and `Set.Cache.groups` are new, and `Regex.Matches.input` and
   `Regex.Matches.last_end` are in `Regex.Matches.iteration`. A program that takes them from the calls that make them
   writes nothing else.
