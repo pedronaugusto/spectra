@@ -118,7 +118,7 @@ pub fn compileCounted(gpa: Allocator, hir: *const Hir, options: Options, diagnos
         error.TooLarge => return refuse(diagnostics, options.span, .nfa_too_large, error.TooLarge),
     };
     const groups: Groups = if (!c.captures) .whole else if (c.body) .{ .numbered = hir.captures + 1 } else .{ .named = hir };
-    return c.b.finish(gpa, c.scratch, starts, groups, options.utf8, 1);
+    return c.b.finish(gpa, c.scratch, starts, groups, .{ .utf8 = options.utf8, .line_terminator = hir.line_terminator }, 1);
 }
 
 /// `compile`, charged to `charged`, which the automata of one pattern share: `TooLarge` past what
@@ -149,7 +149,7 @@ pub fn compileSet(gpa: Allocator, hirs: []const Hir, options: Options, diagnosti
             return error.OutOfMemory,
         error.TooLarge => return refuse(diagnostics, options.span, .nfa_too_large, error.TooLarge),
     };
-    return b.finish(gpa, scratch.allocator(), starts, .whole, options.utf8, @intCast(hirs.len));
+    return b.finish(gpa, scratch.allocator(), starts, .whole, .{ .utf8 = options.utf8, .line_terminator = hirs[0].line_terminator }, @intCast(hirs.len));
 }
 
 fn runSet(scratch: Allocator, b: *Builder, hirs: []const Hir, ecma: bool) BuildError!Starts {
@@ -180,6 +180,9 @@ fn refuse(diagnostics: ?*Diagnostics, span: Ast.Span, reason: Reason, err: Error
     if (diagnostics) |d| d.* = .{ .span = span, .reason = reason };
     return err;
 }
+
+/// How the automaton reads its haystack, whatever its states are.
+const Reads = struct { utf8: bool, line_terminator: u8 };
 
 const BuildError = error{ OutOfMemory, TooLarge };
 
@@ -831,7 +834,7 @@ const Builder = struct {
     }
 
     /// The automaton: empty states gone, each reference to one taken to the state it leads to.
-    fn finish(b: *Builder, gpa: Allocator, scratch: Allocator, starts: Starts, groups: Groups, utf8_mode: bool, patterns: u32) Error!Nfa {
+    fn finish(b: *Builder, gpa: Allocator, scratch: Allocator, starts: Starts, groups: Groups, reads: Reads, patterns: u32) Error!Nfa {
         const states = b.states.items;
         const remap = try scratch.alloc(u32, states.len);
         var count: u32 = 0;
@@ -923,7 +926,8 @@ const Builder = struct {
             .names = named_groups.names,
             .name_bytes = named_groups.bytes,
             .looks = looks,
-            .utf8 = utf8_mode,
+            .utf8 = reads.utf8,
+            .line_terminator = reads.line_terminator,
             .empty_ok = starts.empty_ok,
             .end_anchored = starts.end_anchored,
             .loop_checks = loop_checks,

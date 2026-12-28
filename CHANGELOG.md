@@ -9,6 +9,8 @@ follow [Semantic Versioning](https://semver.org/).
 ### Added
 
 - `escape` writes a text as a pattern that matches it alone, in either dialect and under any flags.
+- `Syntax.line_terminator` is the byte lines end in for `.`, `^` and `$` in the Rust dialect, `\n` unless given: a NUL for
+  records that end in one. Where no pattern can mean it, the compile is refused (`line_terminator_invalid`).
 - `Regex.captureName` gives a group's name by its number.
 - `Set.findAll` gives every match of a set in turn, each with its pattern. A set compiled with `Set.Options.groups` gives
   a match's groups (`Set.groups`), and each pattern's group count, names and numbers (`Set.captureCount`,
@@ -16,6 +18,8 @@ follow [Semantic Versioning](https://semver.org/).
 
 ### Breaking
 
+- `syntax.Reason` (which `Regex.Diagnostics.reason` and `syntax.Diagnostics.reason` give) has a new member,
+  `syntax.Reason.line_terminator_invalid`: a `switch` over every member takes it.
 - `Set.Options` is a set's own, no longer `Regex.Options`, and `Set.compile` takes it: it gains `groups` and has no
   `prefilter` (`Set.Options.prefilter`), which a set never read. A call that writes its options as `.{ ... }` changes
   nothing unless it set `prefilter`.

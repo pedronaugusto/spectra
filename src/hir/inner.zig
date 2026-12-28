@@ -82,7 +82,7 @@ pub fn prefix(arena: Allocator, hir: *const Hir, kids: []const Hir.Index, at: us
     const properties = try arena.alloc(Hir.Property, nodes.len);
     @memcpy(properties[0..hir.nodes.len], hir.properties);
     properties[hir.nodes.len] = Hir.propertyOf(nodes[hir.nodes.len], children, hir.properties);
-    return .{ .nodes = nodes, .children = children, .properties = properties, .root = @fromBackingInt(@intCast(hir.nodes.len)), .captures = hir.captures };
+    return .{ .nodes = nodes, .children = children, .properties = properties, .root = @fromBackingInt(@intCast(hir.nodes.len)), .captures = hir.captures, .line_terminator = hir.line_terminator };
 }
 
 /// Whether, split before child `at` with X's matches starting with `lits`, the first

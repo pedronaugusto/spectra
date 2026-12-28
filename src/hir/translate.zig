@@ -88,6 +88,7 @@ fn translateIn(arena: Allocator, scratch: Allocator, kept: ?*Charged, ast: *cons
         .kept = if (kept) |k| k.allocator() else null,
         .ast = ast,
         .utf8 = syntax.utf8,
+        .line_terminator = syntax.line_terminator,
         .diagnostics = diagnostics,
         .dialect = switch (syntax.dialect) {
             .rust => .rust,
@@ -169,6 +170,8 @@ const Translator = struct {
     kept: ?Allocator,
     ast: *const Ast,
     utf8: bool,
+    /// `Syntax.line_terminator`.
+    line_terminator: u8,
     diagnostics: ?*Diagnostics,
     dialect: Dialect,
     flags: Flags,
@@ -254,6 +257,7 @@ const Translator = struct {
             .root = results.items[0],
             .captures = t.ast.captures,
             .lookarounds = t.lookarounds,
+            .line_terminator = t.line_terminator,
         };
     }
 
@@ -434,8 +438,10 @@ const Translator = struct {
         const s = &value.set;
         try t.addFull(s);
         if (!t.flags.dot_matches_new_line) {
+            const line: [1][2]u21 = .{.{ t.line_terminator, t.line_terminator }};
+            if (t.codePoints() and !t.flags.crlf and t.line_terminator >= 0x80) return t.fail(span, .line_terminator_invalid);
             const excepted: []const [2]u21 = switch (t.dialect) {
-                .rust => if (t.flags.crlf) &.{ .{ '\n', '\n' }, .{ '\r', '\r' } } else &.{.{ '\n', '\n' }},
+                .rust => if (t.flags.crlf) &.{ .{ '\n', '\n' }, .{ '\r', '\r' } } else &line,
                 else => &.{ .{ '\n', '\n' }, .{ '\r', '\r' }, .{ 0x2028, 0x2029 } },
             };
             var out = try CodePoints.fromRanges(t.sets, excepted);

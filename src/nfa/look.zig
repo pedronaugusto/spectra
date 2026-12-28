@@ -12,12 +12,14 @@ const utf8 = @import("../utf8.zig");
 const xenoglyph = @import("xenoglyph");
 const Look = @import("../Hir.zig").Look;
 
-pub fn holds(look: Look, haystack: []const u8, at: usize) bool {
+/// Whether `look` holds at `at`; `line` is the byte lines end in (`Nfa.line_terminator`), which only
+/// `start_line_lf` and `end_line_lf` read.
+pub fn holds(look: Look, haystack: []const u8, at: usize, line: u8) bool {
     return switch (look) {
         .start_text => at == 0,
         .end_text => at == haystack.len,
-        .start_line_lf => at == 0 or haystack[at - 1] == '\n',
-        .end_line_lf => at == haystack.len or haystack[at] == '\n',
+        .start_line_lf => at == 0 or haystack[at - 1] == line,
+        .end_line_lf => at == haystack.len or haystack[at] == line,
         .start_line_crlf => at == 0 or haystack[at - 1] == '\n' or
             (haystack[at - 1] == '\r' and (at >= haystack.len or haystack[at] != '\n')),
         .end_line_crlf => at == haystack.len or haystack[at] == '\r' or

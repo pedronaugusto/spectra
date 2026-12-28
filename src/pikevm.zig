@@ -445,7 +445,7 @@ fn closure(nfa: *const Nfa, cache: *Cache, into: *Active, slots: []?usize, hayst
                             break;
                         },
                         .look => |l| {
-                            if (!look.holds(l.look, haystack, at)) break;
+                            if (!look.holds(l.look, haystack, at, nfa.line_terminator)) break;
                             id = l.next;
                         },
                         .binary => |b| {

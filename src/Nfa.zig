@@ -37,6 +37,8 @@ names: []const ?[]const u8,
 name_bytes: []const u8,
 /// Every assertion a state makes.
 looks: LookSet,
+/// The byte `start_line_lf` and `end_line_lf` hold beside (`Syntax.line_terminator`).
+line_terminator: u8,
 /// An empty match must not split a code point (`Syntax.utf8`): the search's rule, kept here.
 utf8: bool,
 /// Some match is empty: a search in UTF-8 checks where such a match ends.

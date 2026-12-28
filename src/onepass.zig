@@ -58,6 +58,8 @@ pub const Dfa = struct {
     /// An empty match must not split a code point, and some match is empty (`Nfa.utf8`,
     /// `Nfa.empty_ok`): a match ending inside an encoding is no match, anchored as it is.
     utf8_empty: bool,
+    /// The automaton's (`Nfa.line_terminator`).
+    line_terminator: u8,
 
     pub fn deinit(d: *Dfa, gpa: Allocator) void {
         gpa.free(d.transitions);
@@ -140,7 +142,7 @@ const Builder = struct {
         }
         const transitions = try b.transitions.toOwnedSlice(b.gpa);
         errdefer b.gpa.free(transitions);
-        return .{ .classes = b.classes, .stride = b.stride, .transitions = transitions, .matches = try b.matches.toOwnedSlice(b.gpa), .utf8_empty = b.nfa.utf8 and b.nfa.empty_ok };
+        return .{ .classes = b.classes, .stride = b.stride, .transitions = transitions, .matches = try b.matches.toOwnedSlice(b.gpa), .utf8_empty = b.nfa.utf8 and b.nfa.empty_ok, .line_terminator = b.nfa.line_terminator };
     }
 
     /// The DFA state of automaton state `id`, made if new; null past the limit.
@@ -230,9 +232,9 @@ const Builder = struct {
     }
 };
 
-fn looksHold(looks: Nfa.LookSet, haystack: []const u8, at: usize) bool {
+fn looksHold(looks: Nfa.LookSet, haystack: []const u8, at: usize, line: u8) bool {
     var it = looks.iterator();
-    while (it.next()) |l| if (!look.holds(l, haystack, at)) return false;
+    while (it.next()) |l| if (!look.holds(l, haystack, at, line)) return false;
     return true;
 }
 
@@ -248,7 +250,7 @@ pub fn search(d: *const Dfa, input: Input, slots: []?usize) ?usize {
     var at = input.span.start;
     var found: ?usize = null;
     while (true) {
-        if (d.matches[state]) |m| if (looksHold(m.looks, h, at)) {
+        if (d.matches[state]) |m| if (looksHold(m.looks, h, at, d.line_terminator)) {
             found = at;
             for (slots, 0..) |*slot, k| slot.* = if (m.slots & (@as(u32, 1) << @intCast(k)) != 0) at else work[k];
         };
@@ -256,7 +258,7 @@ pub fn search(d: *const Dfa, input: Input, slots: []?usize) ?usize {
         const t = d.transitions[@as(usize, state) * d.stride + d.classes[h[at]]];
         if (t.next == none) break;
         if (t.match_wins and found == at) break;
-        if (!looksHold(t.epsilons.looks, h, at)) break;
+        if (!looksHold(t.epsilons.looks, h, at, d.line_terminator)) break;
         var bits = t.epsilons.slots;
         while (bits != 0) : (bits &= bits - 1) work[@ctz(bits)] = at;
         state = t.next;

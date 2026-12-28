@@ -148,7 +148,7 @@ fn from(nfa: *const Nfa, c: *Cache, input: Input, width: usize, start: usize, sl
                             read = true;
                         },
                         .look => |l| {
-                            if (!look.holds(l.look, h, pos)) break;
+                            if (!look.holds(l.look, h, pos, nfa.line_terminator)) break;
                             id = l.next;
                         },
                         .binary => |b| {

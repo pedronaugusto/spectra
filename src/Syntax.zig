@@ -6,8 +6,12 @@ unicode: bool = true,
 case_insensitive: bool = false,
 /// `^` and `$` at line ends too.
 multi_line: bool = false,
-/// `.` takes `\n` too.
+/// `.` takes the line's end too.
 dot_matches_new_line: bool = false,
+/// The byte lines end in: what `.` does not take, and what `^` and `$` hold beside with `multi_line`.
+/// The Rust dialect only, whose `R` flag keeps its own two. A byte past ASCII is no character of
+/// UTF-8: it needs `utf8` off, and a `.` that takes one byte (`unicode` off, or `(?-u:.)`).
+line_terminator: u8 = '\n',
 /// Greedy repetitions lazy, and lazy ones greedy.
 swap_greed: bool = false,
 /// Whitespace and `#` comments in the pattern are ignored.

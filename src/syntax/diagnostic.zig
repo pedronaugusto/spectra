@@ -40,8 +40,11 @@ pub const Reason = enum {
     group_name_invalid,
     group_name_duplicate,
     /// A `Syntax` flag the dialect has no meaning for: `ignore_whitespace` or `swap_greed` in
-    /// the ECMAScript dialect, `unicode_sets` in the Rust one.
+    /// the ECMAScript dialect, or a `line_terminator` there; `unicode_sets` in the Rust one.
     syntax_not_in_dialect,
+    /// `Syntax.line_terminator` past ASCII where the haystack is UTF-8, or before a `.` that takes
+    /// code points: no code point is that byte.
+    line_terminator_invalid,
     /// ECMAScript under `u` or `v`: `]`, `{` or `}` alone.
     lone_syntax_character,
     /// ECMAScript: `(?` before what opens no group.

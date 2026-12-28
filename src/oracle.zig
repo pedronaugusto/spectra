@@ -587,7 +587,7 @@ fn closure(p: *const Plan, c: *Cache, nfa: *const Nfa, into: *SparseSet, from: N
             switch (nfa.state(id)) {
                 .byte_range, .sparse, .match, .fail => break,
                 .look => |l| {
-                    if (!look_zig.holds(l.look, haystack, at)) break;
+                    if (!look_zig.holds(l.look, haystack, at, nfa.line_terminator)) break;
                     id = l.next;
                 },
                 .check => |k| {

@@ -35,11 +35,17 @@ pub fn parse(arena: Allocator, pattern: []const u8, options: ParseOptions) Error
     const syntax = options.syntax;
     switch (syntax.dialect) {
         .ecmascript => {
-            if (syntax.ignore_whitespace or syntax.swap_greed or !syntax.utf8) return notInDialect(options.diagnostics);
+            if (syntax.ignore_whitespace or syntax.swap_greed or !syntax.utf8 or syntax.line_terminator != '\n') return notInDialect(options.diagnostics);
             const mode: ecma.Mode = if (syntax.unicode_sets) .unicode_sets else if (syntax.unicode) .unicode else .annex_b;
             return ecma.read(arena, pattern, mode, options.limits, options.diagnostics);
         },
-        .rust => if (syntax.unicode_sets) return notInDialect(options.diagnostics),
+        .rust => {
+            if (syntax.unicode_sets) return notInDialect(options.diagnostics);
+            if (syntax.utf8 and syntax.line_terminator >= 0x80) {
+                if (options.diagnostics) |d| d.* = .{ .span = .{ .start = 0, .end = 0 }, .reason = .line_terminator_invalid };
+                return error.Invalid;
+            }
+        },
     }
     var p: Parser = .{ .arena = arena, .pattern = pattern, .limits = options.limits, .diagnostics = options.diagnostics };
     return p.run(syntax.ignore_whitespace);

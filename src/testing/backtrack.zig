@@ -55,7 +55,7 @@ fn at(gpa: std.mem.Allocator, nfa: *const Nfa, haystack: []const u8, span: Span,
                         read = true;
                     },
                     .look => |l| {
-                        if (!look.holds(l.look, haystack, pos)) break;
+                        if (!look.holds(l.look, haystack, pos, nfa.line_terminator)) break;
                         id = l.next;
                     },
                     .binary => |b| {

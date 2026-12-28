@@ -477,9 +477,10 @@ kernel module with that module's instructions.
 
 - **regex's suite**: regex 1.13.1's `testdata/*.toml`, vendored in `testdata/regex` and read
   through strand's TOML. Each test runs as regex runs it (is-match, every match, every match's
-  captures), once with the lazy DFA and once without, and multi-pattern tests run on a `Set`. What
-  spectra does not offer is passed over and counted by reason: earliest searches, overlapping
-  searches of a single pattern, leftmost-longest matching, other line terminators, and empty sets.
+  captures), once with the lazy DFA and once without, and multi-pattern tests run on a `Set`. Its
+  cases of other line terminators and of overlapping searches run in tests of their own. What
+  spectra does not offer is passed over and counted by reason: earliest searches, leftmost searches
+  of the all kind, and empty sets.
 - **V8's verdicts**: ECMAScript patterns run under Node (`testdata/v8/generate.mjs` and
   `replace.mjs`) and compared span for span, including lookaround patterns, replace and split.
 - **RE2's search tests**: the pattern and text table of `re2/testing/search_test.cc`. Each runs in

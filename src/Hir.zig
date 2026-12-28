@@ -18,6 +18,8 @@ root: Index,
 captures: u32,
 /// How many lookarounds, numbered in preorder: one inside another has a higher number.
 lookarounds: u32 = 0,
+/// `Syntax.line_terminator`: where `start_line_lf` and `end_line_lf` hold.
+line_terminator: u8,
 
 pub const Index = enum(u32) { _ };
 
@@ -86,9 +88,9 @@ pub const Property = struct {
 pub const Look = enum {
     start_text,
     end_text,
-    /// After `\n`, or at the start.
+    /// After the line terminator (`\n` where `Syntax.line_terminator` names no other), or at the start.
     start_line_lf,
-    /// Before `\n`, or at the end.
+    /// Before it, or at the end.
     end_line_lf,
     /// Rust's `R`: lines end in `\r` or `\n`, and never between a `\r\n`.
     start_line_crlf,

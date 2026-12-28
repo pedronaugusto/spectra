@@ -3,8 +3,9 @@
 //! every match in turn, and every match's captures. A test of several patterns runs on a `Set`:
 //! an overlapping search of the all kind as `matches` (which patterns match), a leftmost-first
 //! one as `first` taken in turn. What spectra does not offer is passed over and counted by
-//! reason: the other searches (earliest, and overlapping of a single pattern), leftmost-longest
-//! matching, a line terminator other than `\n`, and a set of no patterns.
+//! reason: earliest searches, leftmost searches of the all kind, and a set of no patterns. A line
+//! terminator other than `\n`, and an overlapping search of a single pattern, are passed over here
+//! and run in tests of their own (line_terminator_test.zig, longest_test.zig).
 //!
 //! regex bounds a repetition only by the automaton's size, so the suite compiles with
 //! `Limits.repetition` at its largest. Every test run must agree, on every engine path: each is

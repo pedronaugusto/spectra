@@ -70,7 +70,7 @@ pub const Error = error{
 };
 
 /// The byte before a position, as the automaton's assertions tell bytes apart: none (the
-/// haystack's start), a line feed, a carriage return, a word byte, or another. Reversed, the
+/// haystack's start), a line's end, a carriage return, a word byte, or another. Reversed, the
 /// byte after it, and none is the haystack's end.
 pub const Context = enum(u3) { start, lf, cr, word, other };
 
@@ -209,13 +209,18 @@ pub fn buildLook(nfa: *const Nfa, capacity: usize, direction: Direction, kind: K
     const word = nfa.looks.intersectWith(words).count() > 0;
     const lf = nfa.looks.intersectWith(lines).count() > 0;
     const cr = nfa.looks.intersectWith(returns).count() > 0;
+    // A byte is one kind to every assertion: where lines end in a byte that `R`'s assertions or the
+    // word ones tell apart otherwise, the PikeVM answers.
+    const own = nfa.looks.contains(.start_line_lf) or nfa.looks.contains(.end_line_lf);
+    const line = if (own) nfa.line_terminator else '\n';
+    if (line != '\n' and (cr or (word and look_zig.isWordByte(line)))) return null;
     var bounds: std.bit_set.Static(257) = .empty;
     for (nfa.states) |s| switch (s) {
         .byte_range => |t| mark(&bounds, t.lo, t.hi, quit),
         .sparse => |slice| for (nfa.transitionsOf(slice)) |t| mark(&bounds, t.lo, t.hi, quit),
         else => {},
     };
-    if (lf) mark(&bounds, '\n', '\n', quit);
+    if (lf) mark(&bounds, line, line, quit);
     if (cr) mark(&bounds, '\r', '\r', quit);
     if (word) for ([_][2]u8{ .{ '0', '9' }, .{ 'A', 'Z' }, .{ '_', '_' }, .{ 'a', 'z' } }) |r| mark(&bounds, r[0], r[1], quit);
     if (quit) bounds.set(0x80);
@@ -223,12 +228,12 @@ pub fn buildLook(nfa: *const Nfa, capacity: usize, direction: Direction, kind: K
     for (0..256) |b| {
         if (b > 0 and bounds.isSet(b)) class += 1;
         d.classes[b] = @intCast(class);
-        d.kinds[b] = if (lf and b == '\n') .lf else if (cr and b == '\r') .cr else if (word and look_zig.isWordByte(@intCast(b))) .word else .other;
+        d.kinds[b] = if (lf and b == line) .lf else if (cr and b == '\r') .cr else if (word and look_zig.isWordByte(@intCast(b))) .word else .other;
     }
     d.ends = class + 2;
     d.stride = d.ends * d.columns;
     d.quit = if (quit) d.classes[0x80] else null;
-    // The start is a line's start and no word byte: a line feed, unless `\A` tells them apart.
+    // The start is a line's start and no word byte: a line's end, unless `\A` tells them apart.
     // Reversed, the end stays itself: CRLF's `$` holds at the end always, but before a line feed
     // only where no carriage return comes before it, so the end is no line feed.
     d.start = if (direction == .reverse or nfa.looks.contains(.start_text)) .start else if (lf) .lf else .other;
@@ -1047,6 +1052,7 @@ pub fn combine(gpa: Allocator, main: *const Nfa, p: *const oracle.Plan, of: ?u32
             .name_bytes = name_bytes,
             .looks = looks,
             .utf8 = main.utf8,
+            .line_terminator = main.line_terminator,
             .empty_ok = main.empty_ok,
             .end_anchored = main.end_anchored,
             .loop_checks = main.loop_checks,
