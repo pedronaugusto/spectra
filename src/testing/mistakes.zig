@@ -157,25 +157,6 @@ pub fn main(init: std.process.Init) !void {
             var out: std.Io.Writer.Discarding = .init(&.{});
             _ = try two.replace(&one_cache, &out.writer, "aan", .{ .literal = "" }, .{});
         },
-        .cache_lookaround => {
-            var ahead = try Regex.compile(init.gpa, "a(?=b)", .{ .syntax = .{ .dialect = .ecmascript } });
-            defer ahead.deinit();
-            var ahead_cache = try ahead.cache(init.gpa);
-            defer ahead_cache.deinit();
-            var other_ahead = try Regex.compile(init.gpa, "b(?=a)", .{ .syntax = .{ .dialect = .ecmascript } });
-            defer other_ahead.deinit();
-            _ = try other_ahead.find(&ahead_cache, "ab", .{});
-        },
-        // Another pattern compiled where the first one was.
-        .cache_automaton => {
-            var place = try Regex.compile(init.gpa, "[a-m]+[n-z]", .{});
-            defer place.deinit();
-            var walk = try place.automaton().?.cache(init.gpa);
-            defer walk.deinit();
-            place.deinit();
-            place = try Regex.compile(init.gpa, "[a-m][n-z]+", .{});
-            _ = try place.automaton().?.start(&walk, .{});
-        },
         .cache_set => _ = try again.isMatch(&set_cache, "ab", .{}),
         .patterns_set => _ = try again.matches(&again_cache, "ab", &matched, .{}),
         .iteration_set => {
@@ -191,20 +172,58 @@ pub fn main(init: std.process.Init) !void {
             _ = try re.find(&cache, "ab", .{});
             _ = try ending.next();
         },
+        // Compiled without its groups.
+        .groups_none => _ = set.groups(&set_cache, "ab", (try set.first(&set_cache, "ab", .{})).?),
+        .cache_lookaround, .cache_automaton => try shaped(init.gpa, mistake),
+        .stream_piece, .stream_finished, .stream_text, .fields_groups => try piecemeal(init.gpa, mistake, &re),
+        .groups_haystack => try elsewhere(init.gpa),
+        .match_set => _ = again.pattern((try set.first(&set_cache, "ab", .{})).?),
+    }
+}
+
+/// A cache of one pattern given to another whose automaton has its shape.
+fn shaped(gpa: std.mem.Allocator, mistake: Mistake) !void {
+    switch (mistake) {
+        .cache_lookaround => {
+            var ahead = try Regex.compile(gpa, "a(?=b)", .{ .syntax = .{ .dialect = .ecmascript } });
+            defer ahead.deinit();
+            var ahead_cache = try ahead.cache(gpa);
+            defer ahead_cache.deinit();
+            var other_ahead = try Regex.compile(gpa, "b(?=a)", .{ .syntax = .{ .dialect = .ecmascript } });
+            defer other_ahead.deinit();
+            _ = try other_ahead.find(&ahead_cache, "ab", .{});
+        },
+        // Another pattern compiled where the first one was.
+        .cache_automaton => {
+            var place = try Regex.compile(gpa, "[a-m]+[n-z]", .{});
+            defer place.deinit();
+            var walk = try place.automaton().?.cache(gpa);
+            defer walk.deinit();
+            place.deinit();
+            place = try Regex.compile(gpa, "[a-m][n-z]+", .{});
+            _ = try place.automaton().?.start(&walk, .{});
+        },
+        else => return error.UnknownMistake,
+    }
+}
+
+/// A haystack in pieces, and fields read from groups.
+fn piecemeal(gpa: std.mem.Allocator, mistake: Mistake, re: *const Regex) !void {
+    switch (mistake) {
         // The piece before is not searched yet.
         .stream_piece => {
-            var pieces = try re.stream(init.gpa, .{});
+            var pieces = try re.stream(gpa, .{});
             try pieces.feed("ab");
             try pieces.feed("ab");
         },
         .stream_finished => {
-            var pieces = try re.stream(init.gpa, .{});
+            var pieces = try re.stream(gpa, .{});
             pieces.finish();
             try pieces.feed("ab");
         },
         // Not asked for in the options.
         .stream_text => {
-            var pieces = try re.stream(init.gpa, .{});
+            var pieces = try re.stream(gpa, .{});
             try pieces.feed("ab");
             pieces.finish();
             _ = try pieces.next();
@@ -212,19 +231,19 @@ pub fn main(init: std.process.Init) !void {
         },
         // Another pattern's groups, which has one more or fewer.
         .fields_groups => {
-            const fields: spectra.Fields(struct {}, null) = try .of(&re);
+            const fields: spectra.Fields(struct {}, null) = try .of(re);
             _ = try fields.read("ab", &.{.{ .start = 0, .end = 2 }});
         },
-        // Compiled without its groups.
-        .groups_none => _ = set.groups(&set_cache, "ab", (try set.first(&set_cache, "ab", .{})).?),
-        .groups_haystack => {
-            var grouped = try Set.compile(init.gpa, &.{"(a)b"}, .{ .groups = true });
-            defer grouped.deinit();
-            var grouped_cache = try grouped.cache(init.gpa);
-            defer grouped_cache.deinit();
-            const m = (try grouped.first(&grouped_cache, "ab", .{})).?;
-            _ = grouped.groups(&grouped_cache, "ba", m);
-        },
-        .match_set => _ = again.pattern((try set.first(&set_cache, "ab", .{})).?),
+        else => return error.UnknownMistake,
     }
+}
+
+/// A match's groups asked of another haystack than its own.
+fn elsewhere(gpa: std.mem.Allocator) !void {
+    var grouped = try Set.compile(gpa, &.{"(a)b"}, .{ .groups = true });
+    defer grouped.deinit();
+    var grouped_cache = try grouped.cache(gpa);
+    defer grouped_cache.deinit();
+    const m = (try grouped.first(&grouped_cache, "ab", .{})).?;
+    _ = grouped.groups(&grouped_cache, "ba", m);
 }

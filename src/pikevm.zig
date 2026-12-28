@@ -464,6 +464,7 @@ pub const Steps = struct {
     /// Where the earliest of the threads that read the last byte stepped started.
     oldest: ?usize = null,
 
+    /// Takes `cache` for a search from `start` on, whose first position to step is that.
     pub fn begin(nfa: *const Nfa, cache: *Cache, slots: []?usize, start: usize, anchored: bool, longest: bool) Steps {
         aegis.assert.invariant(cache.states == nfa.states.len, "a cache searches the automaton it was made for");
         aegis.assert.invariant(slots.len > 0 and slots.len <= nfa.slots(), "a stepped search writes slots the automaton has");
@@ -557,8 +558,10 @@ pub const Overlapping = struct {
     /// How many of its threads are stepped, or null before its first.
     read: ?u32 = null,
 
+    /// A match, and the number of its pattern.
     pub const Found = struct { span: Span, pattern: u32 };
 
+    /// Takes `cache` for the matches in `input`.
     pub fn begin(nfa: *const Nfa, cache: *Cache, input: Input) Overlapping {
         aegis.assert.invariant(cache.states == nfa.states.len, "a cache searches the automaton it was made for");
         aegis.assert.invariant(input.span.start <= input.span.end and input.span.end <= input.haystack.len, "a span lies in its haystack");
@@ -568,6 +571,7 @@ pub const Overlapping = struct {
         return .{ .nfa = nfa, .cache = cache, .input = input, .anchored = input.startAnchored() or nfa.start_anchored == nfa.start_unanchored, .at = input.span.start };
     }
 
+    /// The next match, or null once there is none.
     pub fn next(o: *Overlapping) ?Found {
         const nfa = o.nfa;
         const c = o.cache;

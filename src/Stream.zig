@@ -16,6 +16,7 @@ const pikevm = @import("pikevm.zig");
 const Iteration = @import("Iteration.zig");
 const Span = pikevm.Span;
 
+/// What a stream holds, and what it keeps of each match.
 pub const Options = struct {
     /// The most bytes a match may make the stream hold: those read since a match's end while a
     /// preferred one may still outrun it, and with `text` those of a match being followed. The stream
@@ -31,6 +32,7 @@ pub const Options = struct {
 /// says so each time it is asked; the matches given before are right.
 pub const Error = error{WindowTooSmall};
 
+/// A match, and the number of its pattern: 0 but in a set.
 pub const Found = struct { span: Span, pattern: u32 };
 
 /// The most bytes an assertion reads on either side of a position: a code point's encoding.
@@ -67,6 +69,7 @@ over: enum { no, done, too_small } = .no,
 /// The positions stepped, one for each time.
 positions: u64 = 0,
 
+/// Allocates all the search needs. `nfa` has no lookaround and outlives it.
 pub fn init(gpa: Allocator, nfa: *const Nfa, dialect: Syntax.Dialect, longest: bool, options: Options) Allocator.Error!Stream {
     const window = options.window.raw();
     // A window no memory holds is out of it.
@@ -99,6 +102,7 @@ pub fn init(gpa: Allocator, nfa: *const Nfa, dialect: Syntax.Dialect, longest: b
     return s;
 }
 
+/// Frees it.
 pub fn deinit(s: *Stream) void {
     s.pike.deinit(s.gpa);
     s.gpa.free(s.spans);
@@ -106,6 +110,7 @@ pub fn deinit(s: *Stream) void {
     s.* = undefined;
 }
 
+/// The next piece, held until `next` gives null. A stream that is over takes it and reads none.
 pub fn feed(s: *Stream, piece: []const u8) error{StreamTooLong}!void {
     aegis.assert.invariant(!s.finished, "nothing follows the last piece");
     if (s.over != .no) return;
@@ -117,10 +122,12 @@ pub fn feed(s: *Stream, piece: []const u8) error{StreamTooLong}!void {
     s.piece = piece;
 }
 
+/// The piece fed last was the last.
 pub fn finish(s: *Stream) void {
     s.finished = true;
 }
 
+/// The next match, or null where it needs more or there is none.
 pub fn next(s: *Stream) Error!?Found {
     s.given = null;
     // The stream may have moved since the last call, its cache with it.
@@ -153,12 +160,14 @@ pub fn next(s: *Stream) Error!?Found {
     }
 }
 
+/// The bytes of the match given last.
 pub fn text(s: *const Stream) []const u8 {
     aegis.assert.invariant(s.keeps_text, "a match's text is kept where the options ask it");
     const span = s.given orelse aegis.assert.never("a match's text is read once it is given");
     return s.buffer[span.start - s.base .. span.end - s.base];
 }
 
+/// The groups of the match given last.
 pub fn groups(s: *const Stream) []const ?Span {
     aegis.assert.invariant(s.spans.len > 0, "a match's groups are kept where the options ask them");
     aegis.assert.invariant(s.given != null, "a match's groups are read once it is given");

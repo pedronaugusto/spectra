@@ -1400,6 +1400,7 @@ pub fn overlapping(re: *const Regex, c: *Cache, haystack: []const u8, options: S
     return .{ .re = re, .cache = c, .input = .from(haystack, options) };
 }
 
+/// The matches `overlapping` gives, one after another.
 pub const Overlapping = struct {
     re: *const Regex,
     cache: *Cache,
@@ -1424,7 +1425,9 @@ pub const Overlapping = struct {
     }
 };
 
+/// What a stream holds, and what it keeps of each match.
 pub const StreamOptions = Stream_mod.Options;
+/// How a stream ends before its haystack does.
 pub const StreamError = Stream_mod.Error;
 
 /// Searches a haystack that comes a piece at a time: `feed` a piece, take the matches `next` gives until
@@ -1444,9 +1447,12 @@ pub fn stream(re: *const Regex, gpa: Allocator, options: StreamOptions) error{ O
     return .{ .search = try .init(gpa, &re.nfa, re.dialect, re.matching == .leftmost_longest, options) };
 }
 
+/// A haystack in pieces, being searched (`stream`). One thread uses it at a time.
 pub const Stream = struct {
+    /// The search itself. Private.
     search: Stream_mod,
 
+    /// Frees what `stream` allocated.
     pub fn deinit(s: *Stream) void {
         s.search.deinit();
     }
