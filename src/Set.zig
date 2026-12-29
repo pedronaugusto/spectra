@@ -437,10 +437,13 @@ fn longestEnd(set: *const Set, c: *Cache, input: Input, start: usize) usize {
     ahead.span.start = start;
     ahead.anchored = true;
     if (set.all) |*d| {
-        // glint-ignore: Z026 -- the PikeVM below searches what a DFA quits on or gives up
-        if (lazy.search(&set.nfa, d, &c.all.?, ahead)) |end| {
-            return end orelse aegis.assert.never("a match starts where one was found");
-        } else |_| {}
+        const swept: ?usize = if (lazy.search(&set.nfa, d, &c.all.?, ahead)) |end|
+            end orelse aegis.assert.never("a match starts where one was found")
+        else |err| switch (err) {
+            // The PikeVM below searches what a DFA quits on or gives up.
+            error.Quit, error.GaveUp => null,
+        };
+        if (swept) |end| return end;
     }
     var slots: [1]?usize = undefined;
     return pikevm.searchLongest(&set.nfa, &c.pike, ahead, &slots) orelse aegis.assert.never("a match starts where one was found");
