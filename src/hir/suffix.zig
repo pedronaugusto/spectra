@@ -71,7 +71,7 @@ pub fn leads(arena: Allocator, hir: *const Hir, suffix: []const u8) Allocator.Er
     const q = try strip(arena, hir, suffix) orelse return false;
     if (try fixedLength(arena, hir, q)) return true;
     if (!try containsAll(arena, hir, q, suffix)) return true;
-    return try separated(arena, hir, q, suffix);
+    return separated(arena, hir, q, suffix);
 }
 
 /// Q: the parts of a concatenation such that `hir` is Q followed by `suffix`, in order; null
