@@ -6,6 +6,8 @@ follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-29
+
 ### Added
 
 - `escape` writes a text as a pattern that matches it alone, in either dialect and under any flags.
@@ -41,6 +43,7 @@ follow [Semantic Versioning](https://semver.org/).
 ### Changed
 
 - Every name a module exports has a doc comment.
+- Pins aegis 0.7.0, xenoglyph 0.8.0, ladar 0.2.0 and strand 0.19.0.
 
 ### Fixed
 
