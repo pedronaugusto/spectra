@@ -206,10 +206,10 @@ test "Rust: classes, Unicode's and ASCII's, and bytes" {
     try testing.expect(!try takes("\\W", .{}, 'a'));
 }
 
-test "Rust: Unicode names compare loosely, a script alone is its extensions, and folding comes before the complement" {
+test "Rust: Unicode names compare loosely, a script alone is the characters of that script, and folding comes before the complement" {
     try testing.expect(try takes("\\p{Greek}", .{}, 0x3b1));
     // U+0342 is Inherited, and Greek by its extensions.
-    try testing.expect(try takes("\\p{Greek}", .{}, 0x342));
+    try testing.expect(!try takes("\\p{Greek}", .{}, 0x342));
     try testing.expect(!try takes("\\p{sc=Greek}", .{}, 0x342));
     try testing.expect(try takes("\\p{scx=Greek}", .{}, 0x342));
     try testing.expect(try takes("\\p{  is_greek }", .{}, 0x3b1));

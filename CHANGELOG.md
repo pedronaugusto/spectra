@@ -42,6 +42,11 @@ follow [Semantic Versioning](https://semver.org/).
 
 - Every name a module exports has a doc comment.
 
+### Fixed
+
+- In the Rust dialect a script's bare name is its Script, as the regex crate has it: `\p{Greek}` is `\p{sc=Greek}`. It was
+  `\p{scx=Greek}`, which also takes marks and punctuation that several scripts share; write that for them.
+
 ## [0.2.1] - 2026-12-26
 
 ### Fixed

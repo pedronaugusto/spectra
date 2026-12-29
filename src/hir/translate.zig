@@ -570,7 +570,7 @@ const Translator = struct {
     }
 
     /// regex-syntax's order: `name=value`; alone, a binary property, a general category (with
-    /// Any, ASCII and Assigned), then a script, by its Script_Extensions. Names compare loosely.
+    /// Any, ASCII and Assigned), then a script, by its Script. Names compare loosely.
     fn rustProperty(t: *Translator, u: Ast.Unicode, span: Ast.Span) Error!Named {
         if (u.value) |v| {
             const property = properties.propertyNamed(u.name, .loose) orelse {
@@ -592,7 +592,7 @@ const Translator = struct {
         if (special(u.name, .loose)) |what| return what;
         if (category(u.name, .loose)) |what| return what;
         const script = properties.scriptNamed(u.name, .loose) orelse return t.fail(span, .unicode_property_unknown);
-        return .{ .table = properties.scriptExtensionRanges(script) };
+        return .{ .table = properties.scriptRanges(script) };
     }
 
     /// The parser has held the name to ECMA-262's tables: what is left is finding it.
