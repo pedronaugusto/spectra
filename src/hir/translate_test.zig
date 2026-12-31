@@ -239,7 +239,19 @@ test "Rust: Unicode names compare loosely, a script alone is the characters of t
     }
     try expectRefused("[\\p{^Greek}]", .{}, error.Invalid, .unicode_property_unknown);
     try expectRefused("\\p{Script}", .{}, error.Invalid, .unicode_property_unknown);
-    try expectRefused("\\p{age=3.0}", .{}, error.Unsupported, .unsupported_unicode_property);
+    // An age is what was assigned by that version: U+20AC came with 2.1, U+20B4 with 4.1.
+    try testing.expect(try takes("\\p{age=3.0}", .{}, 'a'));
+    try testing.expect(try takes("\\p{age=3.0}", .{}, 0x20ac));
+    try testing.expect(!try takes("\\p{age=3.0}", .{}, 0x20b4));
+    try testing.expect(try takes("\\p{Age=V4_1}", .{}, 0x20b4));
+    try testing.expect(try takes("\\P{age=3.0}", .{}, 0x20b4));
+    try testing.expect(!try takes("\\p{Age=1.1}", .{}, 0x20ac));
+    try testing.expect(!try takes("\\p{Age=17.0}", .{}, 0x378));
+    try testing.expect(try takes("[\\p{age=1.1}\\p{age=2.1}\\P{age=4.0}]", .{}, 0x20b4));
+    try testing.expect(!try takes("[\\p{age=1.1}\\p{age=2.1}\\P{age=4.1}]", .{}, 0x20b4));
+    for ([_][]const u8{ "\\p{age=3.7}", "\\p{age=Unassigned}", "\\p{age=NA}", "\\p{age}" }) |pattern| {
+        try expectRefused(pattern, .{}, error.Invalid, .unicode_property_unknown);
+    }
     // The break properties are xenoglyph's ranges; their obsolete values name nothing.
     try testing.expect(try takes("\\p{wb=Numeric}", .{}, '7'));
     try testing.expect(!try takes("\\p{wb=Numeric}", .{}, 'a'));
@@ -254,7 +266,7 @@ test "Rust: Unicode names compare loosely, a script alone is the characters of t
     try testing.expect(try takes("\\p{IsAny}", .{}, 0x10ffff));
     try testing.expect(try takes("\\p{is_ascii}", .{}, 'a'));
     try testing.expect(!try takes("\\p{isAssigned}", .{}, 0x378));
-    try expectRefused("\\p{isage=3.0}", .{}, error.Unsupported, .unsupported_unicode_property);
+    try testing.expect(try takes("\\p{isage=3.0}", .{}, 0x20ac));
     try expectRefused("\\p{gc=Klingon}", .{}, error.Invalid, .unicode_property_unknown);
 }
 

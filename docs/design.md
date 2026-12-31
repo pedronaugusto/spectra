@@ -94,8 +94,7 @@ grammar and says whether a pattern is valid, whether or not spectra runs it. JSO
 
 - backreferences (`unsupported_backreference`). They break uniform futures (see Lookaround), and
   matching with them is NP-hard;
-- properties with no data here, such as Age and `v`'s properties of strings
-  (`unsupported_unicode_property`);
+- `v`'s properties of strings, which have no data here (`unsupported_unicode_property`);
 - in ECMAScript without `u` or `v`, half of a code point past U+FFFF named alone
   (`unsupported_code_unit_split`). spectra reads UTF-8, which has no halves;
 - a lookaround in a `Set` (`unsupported_lookaround_in_set`).

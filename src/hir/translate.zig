@@ -558,6 +558,10 @@ const Translator = struct {
                 try addAll(t.sets, &set, properties.generalCategoryRanges(.unassigned));
                 try set.negate(t.sets);
             },
+            // What was assigned by then: what each version up to it added.
+            .age => |version| for (std.enums.values(properties.Age)) |added| {
+                if (added.isIn(version)) try addAll(t.sets, &set, properties.ageRanges(added));
+            },
         }
         // Rust and `v` fold what is named and take its complement; `u` complements first, and
         // the class closes after. What is not negated closes with its class, or alone where it
@@ -573,10 +577,9 @@ const Translator = struct {
     /// Any, ASCII and Assigned), then a script, by its Script. Names compare loosely.
     fn rustProperty(t: *Translator, u: Ast.Unicode, span: Ast.Span) Error!Named {
         if (u.value) |v| {
-            const property = properties.propertyNamed(u.name, .loose) orelse {
-                if (unsupportedByValue(u.name)) return t.unsupported(span, .unsupported_unicode_property);
-                return t.fail(span, .unicode_property_unknown);
-            };
+            // xenoglyph finds an age by itself: `propertyNamed` names no property of versions.
+            if (looseIs(u.name, "age")) return .{ .age = try t.age(v, span) };
+            const property = properties.propertyNamed(u.name, .loose) orelse return t.fail(span, .unicode_property_unknown);
             return switch (property) {
                 // regex-syntax reads Any, ASCII and Assigned as values of General_Category too.
                 .general_category => special(v, .loose) orelse category(v, .loose) orelse return t.fail(span, .unicode_property_unknown),
@@ -593,6 +596,13 @@ const Translator = struct {
         if (category(u.name, .loose)) |what| return what;
         const script = properties.scriptNamed(u.name, .loose) orelse return t.fail(span, .unicode_property_unknown);
         return .{ .table = properties.scriptRanges(script) };
+    }
+
+    /// The version `Age=name` names. Unassigned is none, as regex-syntax has it.
+    fn age(t: *Translator, name: []const u8, span: Ast.Span) Error!properties.Age {
+        const named_age = properties.ageNamed(name, .loose) orelse return t.fail(span, .unicode_property_unknown);
+        if (named_age == .unassigned) return t.fail(span, .unicode_property_unknown);
+        return named_age;
     }
 
     /// The parser has held the name to ECMA-262's tables: what is left is finding it.
@@ -799,6 +809,8 @@ const Named = union(enum) {
     any,
     ascii,
     assigned,
+    /// Every code point assigned by this version of Unicode.
+    age: properties.Age,
 };
 
 fn special(name: []const u8, match: properties.NameMatch) ?Named {
@@ -818,8 +830,8 @@ fn category(name: []const u8, match: properties.NameMatch) ?Named {
 /// An item of a class that names a set, as what it resolves to: the same table, Perl or ASCII
 /// class and negation is the same set, whatever its spelling. A class reads each once.
 const ItemKey = struct {
-    kind: enum(u8) { table, any, ascii, assigned, perl, ascii_class },
-    /// The table's address and length, or the Perl or ASCII class.
+    kind: enum(u8) { table, any, ascii, assigned, age, perl, ascii_class },
+    /// The table's address and length, the version, or the Perl or ASCII class.
     at: usize = 0,
     len: usize = 0,
     negated: bool,
@@ -830,6 +842,7 @@ const ItemKey = struct {
             .any => .{ .kind = .any, .negated = negated },
             .ascii => .{ .kind = .ascii, .negated = negated },
             .assigned => .{ .kind = .assigned, .negated = negated },
+            .age => |version| .{ .kind = .age, .at = @backingInt(version), .negated = negated },
         };
     }
 };
@@ -876,14 +889,6 @@ fn isLead(cp: u21) bool {
 
 fn isTrail(cp: u21) bool {
     return cp >= 0xdc00 and cp <= 0xdfff;
-}
-
-/// The properties Rust's regex takes `name=value` for that have no data here.
-fn unsupportedByValue(name: []const u8) bool {
-    for ([_][]const u8{"age"}) |known| {
-        if (looseIs(name, known)) return true;
-    }
-    return false;
 }
 
 fn nameIs(name: []const u8, wanted: []const u8, match: properties.NameMatch) bool {

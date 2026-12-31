@@ -185,8 +185,8 @@ std.debug.assert(d.span.end == 5);
   grammar without `u` or `v`). In the Rust dialect lines may end in another byte than `\n` (`Syntax.line_terminator`).
   `ecmascript.validate` says whether a pattern is valid ECMA-262 whatever spectra runs.
 - **Matching.** Leftmost-first, as Rust's `regex` and backtracking engines report it: is-match, find, captures and every
-  match in turn, where a match is first certain (`earliestEnd`), over a span of the haystack with assertions seeing the whole of it, anchored at its start, at both ends
-  or not at all; replace (a template in the dialect's `$` syntax, literal bytes, or a function, written to a writer) and
+  every match in turn, where a match is first certain (`earliestEnd`), over a span of the haystack with assertions
+  seeing the whole of it, anchored at its start, at both ends or not at all; replace (a template in the dialect's `$` syntax, literal bytes, or a function, written to a writer) and
   split (by each dialect's rules), over the whole haystack. The longest of the leftmost matches instead of the preferred
   one (`Options.matching`), and overlapping matches, the longest at each end. No search allocates: a match's groups are
   the cache's. Sets of patterns searched in one pass (`Set`): which of them match, and every match in turn with its
@@ -204,8 +204,8 @@ std.debug.assert(d.span.end == 5);
   ECMA-262 says (a lookbehind's read backward). The lazy DFA finds where a match ends, its lookarounds
   folded into its states or read as up to four columns; past that, the PikeVM.
 - **Refused by name.** Backreferences (not regular); in the ECMAScript dialect without `u` or `v`, half of a code
-  point past U+FFFF named alone (spectra reads UTF-8, not UTF-16 code units); `v`'s properties of strings, and Rust's
-  `\p{Age=...}` (no data for them here); a lookaround in a `Set`. The limits on the pattern (`Limits`: its length,
+  point past U+FFFF named alone (spectra reads UTF-8, not UTF-16 code units); `v`'s properties of strings (no data
+  for them here); a lookaround in a `Set`. The limits on the pattern (`Limits`: its length,
   nesting, repetition counts, automaton and cache) refuse past them, before allocating; the ones on one engine's
   memory leave the pattern without that engine.
 - **Linear time, and its limits.** Every search is linear in the haystack times the automaton: each engine either is

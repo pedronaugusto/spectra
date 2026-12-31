@@ -10,6 +10,8 @@ follow [Semantic Versioning](https://semver.org/).
 
 - `Regex.earliestEnd` gives the least place where a match ends: how much of the haystack has to be read before a match
   is certain.
+- `\p{Age=3.2}` in the Rust dialect: every code point assigned by that version of Unicode. It was
+  `unsupported_unicode_property`.
 
 ## [0.3.0] - 2026-12-29
 
