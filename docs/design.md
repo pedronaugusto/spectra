@@ -328,6 +328,13 @@ groups, each subexpression longest in turn, is not offered: it is another matche
 match is the lowest pattern's of those that reach as far. The second store is in the `Cache` only
 where the option is set.
 
+**The earliest end.** `earliestEnd` is the least place where any match ends, whichever starts first and
+whichever the pattern prefers. That is an answer of its own, the same from every engine: regex's
+`shortest_match` leaves it to the engine that ran. The lazy DFA stops at its first match state, and no
+reverse strategy leads, since each begins from a later place than a match may need. A pattern that may
+match empty in UTF-8 goes to the PikeVM: a match state inside a code point holds no match, but the
+threads that start after it are gone from the DFA's state, and one of them may be the first to end.
+
 **Overlapping matches.** Every pair of a start and an end that matches may be the square of the
 haystack, so no linear search lists them. `overlapping` gives, at each place where some match ends, the
 longest match that ends there, for each pattern of a set: at most one per position and pattern, enough to
@@ -484,9 +491,9 @@ kernel module with that module's instructions.
 - **regex's suite**: regex 1.13.1's `testdata/*.toml`, vendored in `testdata/regex` and read
   through strand's TOML. Each test runs as regex runs it (is-match, every match, every match's
   captures), once with the lazy DFA and once without, and multi-pattern tests run on a `Set`. Its
-  cases of other line terminators and of overlapping searches run in tests of their own. What
-  spectra does not offer is passed over and counted by reason: earliest searches, leftmost searches
-  of the all kind, and empty sets.
+  cases of other line terminators and of earliest and overlapping searches run in tests of their own.
+  What spectra does not offer is passed over and counted by reason: leftmost searches of the all kind,
+  and empty sets.
 - **V8's verdicts**: ECMAScript patterns run under Node (`testdata/v8/generate.mjs` and
   `replace.mjs`) and compared span for span, including lookaround patterns, replace and split.
 - **RE2's search tests**: the pattern and text table of `re2/testing/search_test.cc`. Each runs in

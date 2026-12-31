@@ -1032,6 +1032,36 @@ pub fn isMatch(re: *const Regex, c: *Cache, haystack: []const u8, options: Searc
     return pikevm.search(&re.nfa, &c.pike, cut, &.{}) != null;
 }
 
+/// The least place where a match that `options` allow ends: read from the left, the haystack up to
+/// there is the shortest that holds one, so it is where a match is first certain. `find`'s match may
+/// start elsewhere and end later (`a+` on "aaa" is found whole, and ends first at 1). Null where
+/// nothing matches. `error.HaystackTooLong` only as `SearchError` says, where `find` gives it.
+pub fn earliestEnd(re: *const Regex, c: *Cache, haystack: []const u8, options: SearchOptions) SearchError!?usize {
+    re.checkCache(c);
+    var input: Input = .from(haystack, options);
+    c.generation += 1;
+    try re.rows(c, haystack, .one);
+    // Every match ends at one place, or is a literal: the leftmost one ends first.
+    if (input.whole or re.strategy == .reverse_anchored or re.strategy == .literal) {
+        return if (re.preferredSpan(c, input)) |span| span.end else null;
+    }
+    input.earliest = true;
+    // An empty match inside a code point is none, and the lazy DFA has let go of the threads that
+    // start after it when it finds that out: one of those may end first. The PikeVM keeps them.
+    const splits = re.nfa.utf8 and re.nfa.empty_ok;
+    if (!splits) {
+        if (re.look) |*l| switch (re.locateLook(l, c, input)) {
+            .none => return null,
+            .span => |span| return span.end,
+            .search => |cut| if (c.last == .lookaround_lazy_dfa) return cut.span.end,
+        } else {
+            const cut = re.narrowed(c, input) orelse return null;
+            if (c.last == .lazy_dfa) return cut.span.end;
+        }
+    } else c.last = if (re.look != null) .lookaround_pikevm else .pikevm;
+    return pikevm.search(&re.nfa, &c.pike, input, &.{});
+}
+
 /// The leftmost match where `options` look in `haystack`, of those that start there the one
 /// `Options.matching` says: the preferred one, unless it asks the longest. `error.HaystackTooLong` only as
 /// `SearchError` says, never otherwise.

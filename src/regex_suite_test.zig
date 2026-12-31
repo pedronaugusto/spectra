@@ -614,6 +614,43 @@ fn endings(a: std.mem.Allocator, matches: []const Value) ![]const Ending {
     return out.items;
 }
 
+test "regex's own earliest searches: each match in turn, by where it is first certain" {
+    var ran: usize = 0;
+    for (regex_suite.files) |file| {
+        var state: std.heap.ArenaAllocator = .init(testing.allocator);
+        defer state.deinit();
+        const a = state.allocator();
+        const doc = try strand.toml.parseLeaky(Value, a, file.bytes, .{});
+        const tests = (doc.get("test") orelse continue).array;
+        for (tests) |t| {
+            if (!std.mem.eql(u8, text(t, "search-kind") orelse "", "earliest")) continue;
+            errdefer std.debug.print("{s}/{s}\n", .{ file.name, text(t, "name").? });
+            // A set has no such search.
+            const pattern = switch (field(t, "regex").?) {
+                .string => |s| s,
+                else => continue,
+            };
+            ran += 1;
+            const haystack = try haystackOf(a, t);
+            var re = try Regex.compile(testing.allocator, pattern, .{ .syntax = syntaxOf(t) });
+            defer re.deinit();
+            var cache = try re.cache(testing.allocator);
+            defer cache.deinit();
+            var options = searchOf(t);
+            var span = options.span orelse Span{ .start = 0, .end = haystack.len };
+            for (field(t, "matches").?.array) |m| {
+                const want = wholeOf(m).?;
+                options.span = span;
+                try expect.equal(@as(?usize, want.end), try re.earliestEnd(&cache, haystack, options));
+                span.start = want.end;
+            }
+            options.span = span;
+            try expect.equal(null, try re.earliestEnd(&cache, haystack, options));
+        }
+    }
+    try expect.equal(9, ran);
+}
+
 test "regex's own overlapping searches: the longest match at each end, of a pattern and of a set" {
     var single: usize = 0;
     var several: usize = 0;

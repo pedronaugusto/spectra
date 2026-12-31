@@ -225,6 +225,83 @@ test "fuzz: the longest match and the overlapping ones are what every start and 
     try shakedown.check(gpa, {}, anyPattern, .{ .cases = 2000, .seed = 0x10e6 });
 }
 
+fn anyEarliest(_: void, case: *shakedown.Case) !void {
+    var state: std.heap.ArenaAllocator = .init(case.gpa);
+    defer state.deinit();
+    const t = try Tried.draw(state.allocator(), case, 1) orelse return;
+    const h = t.haystack;
+    for ([_]Limits{ .{}, .{ .lazy_dfa = .fromRaw(2 << 10) }, pikevm_alone }) |limits| {
+        var re = Regex.compile(case.gpa, t.patterns[0], .{ .syntax = t.syntax, .limits = limits }) catch |err| switch (err) {
+            error.TooLarge => return,
+            else => return err,
+        };
+        defer re.deinit();
+        var cache = try re.cache(case.gpa);
+        defer cache.deinit();
+        for (0..h.len + 1) |from| for (from..h.len + 1) |to| {
+            var anywhere: ?usize = null;
+            var anchored: ?usize = null;
+            var end = to + 1;
+            while (end > from) {
+                end -= 1;
+                if (t.matches(0, from, end)) anchored = end;
+                for (from..end + 1) |start| if (t.matches(0, start, end)) {
+                    anywhere = end;
+                };
+            }
+            const span: Span = .{ .start = from, .end = to };
+            try expect.equal(anywhere, try re.earliestEnd(&cache, h, .{ .span = span }));
+            try expect.equal(anchored, try re.earliestEnd(&cache, h, .{ .span = span, .anchored = .start }));
+            try expect.equal(if (t.matches(0, from, to)) to else null, try re.earliestEnd(&cache, h, .{ .span = span, .anchored = .both }));
+        };
+    }
+}
+
+test "fuzz: the earliest end is the least of those every start and end tried one by one have" {
+    try shakedown.check(gpa, {}, anyEarliest, .{ .cases = 2000, .seed = 0xea1e });
+}
+
+test "a match is first certain where one ends, on every path" {
+    const cases = [_]struct { []const u8, []const u8, ?usize, Syntax }{
+        .{ "a+", "baaa", 2, .{} },
+        .{ "abc|a", "abc", 1, .{} },
+        // The match that ends first starts after the one that is found.
+        .{ "a.*z|b", "abz", 2, .{} },
+        .{ "", "abc", 0, .{} },
+        .{ "abc", "xxabcabc", 5, .{} },
+        .{ "a+$", "aaba", 4, .{} },
+        .{ "\\w+foo", "a b.xxfoofoo", 9, .{} },
+        .{ "x", "abc", null, .{} },
+        .{ "a(?=b)|b", "xab", 2, ecma },
+        .{ "(?<=a)b*", "xa", 2, ecma },
+    };
+    for (cases) |case| for ([_]Limits{ .{}, pikevm_alone }) |limits| {
+        errdefer std.debug.print("/{s}/ on {s}\n", .{ case[0], case[1] });
+        var re = try Regex.compile(gpa, case[0], .{ .syntax = case[3], .limits = limits });
+        defer re.deinit();
+        var cache = try re.cache(gpa);
+        defer cache.deinit();
+        try expect.equal(case[2], try re.earliestEnd(&cache, case[1], .{}));
+    };
+}
+
+test "an empty match inside a code point does not hide the one that ends first" {
+    // `\B` holds inside the two bytes of "é" where bytes are read, but no match is there; `x.*y`
+    // goes on past it, and the empty match at 4, between "a" and "b", ends before its `y`.
+    for ([_]Limits{ .{}, pikevm_alone }) |limits| {
+        var re = try Regex.compile(gpa, "x.*y|(?-u:\\B)", .{ .limits = limits });
+        defer re.deinit();
+        var cache = try re.cache(gpa);
+        defer cache.deinit();
+        const text = "x\u{e9}aby";
+        var least: ?usize = null;
+        for (0..text.len + 1) |end| for (0..end + 1) |start| {
+            if (least == null and try re.isMatch(&cache, text, .{ .span = .{ .start = start, .end = end }, .anchored = .both })) least = end;
+        };
+        try expect.equal(least, try re.earliestEnd(&cache, text, .{}));
+    }
+}
+
 fn anySet(_: void, case: *shakedown.Case) !void {
     var state: std.heap.ArenaAllocator = .init(case.gpa);
     defer state.deinit();

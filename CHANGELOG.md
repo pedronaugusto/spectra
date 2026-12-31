@@ -6,6 +6,11 @@ follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- `Regex.earliestEnd` gives the least place where a match ends: how much of the haystack has to be read before a match
+  is certain.
+
 ## [0.3.0] - 2026-12-29
 
 ### Added

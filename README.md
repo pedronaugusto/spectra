@@ -185,7 +185,7 @@ std.debug.assert(d.span.end == 5);
   grammar without `u` or `v`). In the Rust dialect lines may end in another byte than `\n` (`Syntax.line_terminator`).
   `ecmascript.validate` says whether a pattern is valid ECMA-262 whatever spectra runs.
 - **Matching.** Leftmost-first, as Rust's `regex` and backtracking engines report it: is-match, find, captures and every
-  match in turn, over a span of the haystack with assertions seeing the whole of it, anchored at its start, at both ends
+  match in turn, where a match is first certain (`earliestEnd`), over a span of the haystack with assertions seeing the whole of it, anchored at its start, at both ends
   or not at all; replace (a template in the dialect's `$` syntax, literal bytes, or a function, written to a writer) and
   split (by each dialect's rules), over the whole haystack. The longest of the leftmost matches instead of the preferred
   one (`Options.matching`), and overlapping matches, the longest at each end. No search allocates: a match's groups are
