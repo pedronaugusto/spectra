@@ -10,8 +10,8 @@
             .hash = "aegis-0.7.0-rsxoui1IEgApoDllnN_VPRdbMe7LYm2hLSEkaT7HtLno",
         },
         .xenoglyph = .{
-            .url = "git+https://github.com/pedronaugusto/xenoglyph?ref=v0.8.0#ef8dc1ac9a61036fde8352eb0d261eaff96207b4",
-            .hash = "xenoglyph-0.8.0-YKXZlXT1VwDuXe5tjtdUL3Y4Dlz1nGPAZUOIAwZXDd6K",
+            .url = "git+https://github.com/pedronaugusto/xenoglyph?ref=v0.8.1#4f85ec1218b10d61af708e5c86dbb5e4f83458de",
+            .hash = "xenoglyph-0.8.1-YKXZlVhadgDexM9vEbTJoY3TB2A2YiiAXWdUL87KzvuE",
         },
         .ladar = .{
             .url = "git+https://github.com/pedronaugusto/ladar?ref=v0.2.0#67aa55147b79e5d5845a1dff55eac3ca59491042",
@@ -30,8 +30,8 @@
     },
     .tools = .{
         .preflight = .{
-            .url = "git+https://github.com/pedronaugusto/preflight?ref=v0.27.1#f137bc487c92033e92ae3cfcbc48b33df5b81e86",
-            .hash = "preflight-0.27.1-LX1ZwhTbSgA7XURqZEEbqXlBcubjLkqYPHHtNZ3mFO3d",
+            .url = "git+https://github.com/pedronaugusto/preflight?ref=v0.28.0#6ef048d5c2f5d3f937fe89c0f96263605af78f65",
+            .hash = "preflight-0.28.0-LX1ZwnHYSwBgs451HqRB_6d2sg_12VjDCaTaHfd7G8Lf",
         },
     },
 }
