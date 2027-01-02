@@ -29,7 +29,7 @@ pub fn main(init: std.process.Init) !void {
     try streams(gpa);
     try text(gpa);
     try dialects(gpa);
-    try refusals(gpa);
+    refusals(gpa);
 }
 
 fn sets(gpa: std.mem.Allocator) !void {
@@ -128,7 +128,7 @@ fn dialects(gpa: std.mem.Allocator) !void {
     // --- README:ecmascript ---
 }
 
-fn refusals(gpa: std.mem.Allocator) !void {
+fn refusals(gpa: std.mem.Allocator) void {
     // --- README:refusal ---
     // What spectra cannot run in linear time is refused by name, with where: here an
     // ECMAScript backreference, valid ECMA-262 but not regular.

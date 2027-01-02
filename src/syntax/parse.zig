@@ -8,6 +8,7 @@ const aegis = @import("aegis");
 const xenoglyph = @import("xenoglyph");
 const Allocator = std.mem.Allocator;
 const Ast = @import("Ast.zig");
+const Tree = @import("Tree.zig");
 const Syntax = @import("../Syntax.zig");
 const Limits = @import("../Limits.zig");
 const ecma = @import("ecma.zig");
@@ -80,9 +81,8 @@ const Parser = struct {
     limits: Limits,
     diagnostics: ?*Diagnostics,
     at: u32 = 0,
-    nodes: std.ArrayList(Ast.Node) = .empty,
+    tree: Tree = .{},
     class_items: std.ArrayList(Ast.ClassItem) = .empty,
-    children: std.ArrayList(Ast.Index) = .empty,
     captures: u32 = 0,
     names: std.StringHashMapUnmanaged(void) = .empty,
 
@@ -149,28 +149,20 @@ const Parser = struct {
     }
 
     fn add(p: *Parser, start: u32, kind: Ast.Kind) Error!Ast.Index {
-        const index: Ast.Index = @fromBackingInt(@intCast(p.nodes.items.len));
-        try p.nodes.append(p.arena, .{ .span = .{ .start = start, .end = p.at }, .kind = kind });
-        return index;
+        return p.tree.add(p.arena, .{ .start = start, .end = p.at }, kind);
     }
 
-    /// The items read, as one node: nothing is `empty`, one is itself, more a concatenation.
-    fn sequence(p: *Parser, start: u32, items: []const Ast.Index) Error!Ast.Index {
-        if (items.len == 0) return p.add(start, .empty);
-        if (items.len == 1) return items[0];
-        const slice: Ast.Slice = .{ .start = @intCast(p.children.items.len), .len = @intCast(items.len) };
-        try p.children.appendSlice(p.arena, items);
-        return p.add(start, .{ .concat = slice });
+    /// The items of the alternative being read, as one node.
+    fn sequence(p: *Parser, frame: *const Frame) Error!Ast.Index {
+        return p.tree.sequence(p.arena, .{ .start = frame.alternative_start, .end = p.at }, frame.items.items);
     }
 
-    /// The frame's alternatives, as one node.
+    /// The frame's alternatives, the one being read included, as one node.
     fn finish(p: *Parser, frame: *Frame, start: u32) Error!Ast.Index {
-        const last = try p.sequence(frame.alternative_start, frame.items.items);
+        const last = try p.sequence(frame);
         if (frame.alternatives.items.len == 0) return last;
         try frame.alternatives.append(p.arena, last);
-        const slice: Ast.Slice = .{ .start = @intCast(p.children.items.len), .len = @intCast(frame.alternatives.items.len) };
-        try p.children.appendSlice(p.arena, frame.alternatives.items);
-        return p.add(start, .{ .alternation = slice });
+        return p.tree.alternation(p.arena, .{ .start = start, .end = p.at }, frame.alternatives.items);
     }
 
     fn run(p: *Parser, ignore_whitespace: bool) Error!Ast {
@@ -204,7 +196,7 @@ const Parser = struct {
                 },
                 '|' => {
                     p.at += 1;
-                    try frame.alternatives.append(p.arena, try p.sequence(frame.alternative_start, frame.items.items));
+                    try frame.alternatives.append(p.arena, try p.sequence(frame));
                     frame.items.clearRetainingCapacity();
                     frame.alternative_start = p.at;
                 },
@@ -241,9 +233,9 @@ const Parser = struct {
         }
         const root = try p.finish(&stack.items[0], 0);
         return .{
-            .nodes = try p.nodes.toOwnedSlice(p.arena),
+            .nodes = try p.tree.nodes.toOwnedSlice(p.arena),
             .class_items = try p.class_items.toOwnedSlice(p.arena),
-            .children = try p.children.toOwnedSlice(p.arena),
+            .children = try p.tree.children.toOwnedSlice(p.arena),
             .root = root,
             .captures = p.captures,
         };
@@ -384,7 +376,7 @@ const Parser = struct {
             greedy = false;
         }
         const target = frame.items.pop() orelse return p.fail(start, p.at, .repetition_missing);
-        const target_node = p.nodes.items[@backingInt(target)];
+        const target_node = p.tree.nodes.items[@backingInt(target)];
         if (target_node.kind == .flags) return p.fail(start, p.at, .repetition_missing);
         try frame.items.append(p.arena, try p.add(target_node.span.start, .{ .repetition = .{ .min = min, .max = max, .greedy = greedy, .sub = target } }));
     }
